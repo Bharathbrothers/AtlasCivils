@@ -1,0 +1,6 @@
+{
+  "name": "CivilsAtlas",
+  "description": "The open atlas of UPSC Mains topper answer copies, GS Bank, Essay Sheet, Optional Subjects, Sociology index, and Prelims PYQ practice — with live loading progress and exact-page PDF.js viewing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

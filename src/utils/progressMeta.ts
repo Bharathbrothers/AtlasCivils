@@ -1,0 +1,133 @@
+/**
+ * Stores compact human-readable metadata (title, subtitle, url, page) alongside
+ * marked progress keys so the Progress Dashboard and Google Sheets MarkedItems
+ * tab show readable names and links instead of raw URLs/keys.
+ */
+
+export const PROGRESS_META_KEY = 'civilsatlas-progress-meta-v1';
+export const MAX_META_ENTRIES = 2000;
+
+export interface ProgressItemMeta {
+  title: string;
+  subtitle?: string;
+  url?: string;
+  page?: number;
+  updatedAt?: string;
+}
+
+export type ProgressMetaMap = Record<string, ProgressItemMeta>;
+
+export function loadProgressMeta(): ProgressMetaMap {
+  try {
+    const raw = localStorage.getItem(PROGRESS_META_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as ProgressMetaMap)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveProgressMeta(map: ProgressMetaMap): void {
+  try {
+    const entries = Object.entries(map);
+    const trimmed =
+      entries.length > MAX_META_ENTRIES
+        ? Object.fromEntries(
+            entries
+              .sort((a, b) => String(b[1]?.updatedAt || '').localeCompare(String(a[1]?.updatedAt || '')))
+              .slice(0, MAX_META_ENTRIES),
+          )
+        : map;
+    localStorage.setItem(PROGRESS_META_KEY, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function mergeProgressMeta(
+  current: ProgressMetaMap,
+  incoming: ProgressMetaMap,
+): ProgressMetaMap {
+  return { ...current, ...incoming };
+}
+
+export interface ClassifiedProgressKey {
+  module: 'Toppers' | 'GS Bank' | 'Sociology' | 'Optionals' | 'Essay' | 'Mock & Studio' | 'Other';
+  label: string;
+  url: string;
+}
+
+export function prettifyUrlFilename(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    if (/drive\.google\.com/i.test(u.hostname)) {
+      const m = u.pathname.match(/\/d\/([^/]+)/i) || u.search.match(/[?&]id=([^&]+)/i);
+      return m ? `Google Drive PDF (${m[1].slice(0, 10)}…)` : 'Google Drive PDF';
+    }
+    const seg = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || '');
+    const clean = seg.replace(/\.pdf$/i, '').replace(/[-_]+/g, ' ').trim();
+    return clean ? clean.slice(0, 90) : u.hostname;
+  } catch {
+    return rawUrl.slice(0, 90);
+  }
+}
+
+export function classifyProgressKey(key: string, meta?: ProgressItemMeta): ClassifiedProgressKey {
+  const k = String(key || '');
+  let module: ClassifiedProgressKey['module'] = 'Other';
+  let url = meta?.url || '';
+  let label = meta?.title || '';
+
+  if (k.startsWith('copy:')) {
+    module = 'Toppers';
+    const raw = k.slice(5);
+    if (!url && /^https?:\/\//i.test(raw)) url = raw;
+    if (!label) label = prettifyUrlFilename(raw);
+  } else if (k.startsWith('soc:')) {
+    module = 'Sociology';
+    const raw = k.slice(4);
+    if (!url && /^https?:\/\//i.test(raw)) url = raw;
+    if (!label) label = prettifyUrlFilename(raw);
+  } else if (k.startsWith('opt:')) {
+    module = 'Optionals';
+    const raw = k.slice(4);
+    if (!url && /^https?:\/\//i.test(raw)) url = raw;
+    if (!label) label = prettifyUrlFilename(raw);
+  } else if (k.startsWith('essay-hw:') || k.startsWith('essay-ty:') || k.startsWith('essay:')) {
+    module = 'Essay';
+    if (!label) {
+      const kind = k.startsWith('essay-hw:') ? 'Handwritten' : k.startsWith('essay-ty:') ? 'Typed' : 'Essay';
+      label = `${kind} Essay (${k.split(':').slice(1).join(':')})`;
+    }
+  } else if (k.startsWith('mock:') || k.startsWith('hist:')) {
+    module = 'Mock & Studio';
+    if (!label) label = `Practice item (${k.split(':').slice(1).join(':').slice(0, 28)})`;
+  } else if (k.startsWith('gs:') || k.startsWith('gs-')) {
+    module = 'GS Bank';
+    if (!label) label = `GS question (${k.slice(3).slice(0, 32)})`;
+  } else if (k.startsWith('q:')) {
+    const rest = k.slice(2);
+    if (/^gs/i.test(rest)) module = 'GS Bank';
+    else if (/^soc/i.test(rest)) module = 'Sociology';
+    else if (/^opt/i.test(rest)) module = 'Optionals';
+    else module = 'Toppers';
+    if (!label) label = `Question (${rest.slice(0, 36)})`;
+  } else if (k.startsWith('topper:')) {
+    module = 'Toppers';
+    if (!label) label = k.slice(7).replace(/[-_]+/g, ' ');
+  } else if (/^https?:\/\//i.test(k)) {
+    module = 'Toppers';
+    if (!url) url = k;
+    if (!label) label = prettifyUrlFilename(k);
+  } else {
+    if (/^gs/i.test(k)) module = 'GS Bank';
+    else if (/^soc/i.test(k)) module = 'Sociology';
+    else if (/^opt/i.test(k)) module = 'Optionals';
+    if (!label) label = k.slice(0, 72);
+  }
+
+  return { module, label: label || k, url };
+}
