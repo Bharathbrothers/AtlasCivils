@@ -427,9 +427,9 @@ export function OptionalsView({ ready, onOpenPdf, selectedIds, onToggleSelect }:
                     type="button"
                     onClick={() =>
                       onOpenPdf({
-                        key: `opt:${it.url}`,
-                        title: `${it.topper} — ${it.subject}`,
-                        subtitle: it.text.slice(0, 120),
+                        key: `optq:${it.url}#p${it.page}`,
+                        title: it.text.slice(0, 140),
+                        subtitle: `${it.topper}${it.air ? ` · AIR ${it.air}` : ''}${it.year ? ` · ${it.year}` : ''} · ${it.subject}${it.paper && it.paper !== 'General' ? ` · ${it.paper}` : ''} · p.${it.page}`,
                         url: it.url,
                         page: it.page,
                         isDrive: it.isDrive,
@@ -480,7 +480,7 @@ export function OptionalsView({ ready, onOpenPdf, selectedIds, onToggleSelect }:
                     onClick={() =>
                       onOpenPdf({
                         key: `opt:${it.url}`,
-                        title: `${it.topper} — ${it.subject}`,
+                        title: `${it.topper} — ${it.subject} Booklet`,
                         subtitle: it.note || it.source,
                         url: it.url,
                         page: it.questions[0]?.page || 1,
@@ -522,9 +522,9 @@ export function OptionalsView({ ready, onOpenPdf, selectedIds, onToggleSelect }:
                               type="button"
                               onClick={() =>
                                 onOpenPdf({
-                                  key: `opt:${it.url}`,
-                                  title: `${it.topper} — ${it.subject}`,
-                                  subtitle: qItem.text.slice(0, 120),
+                                  key: `optq:${it.url}#p${qItem.page}`,
+                                  title: qItem.text.slice(0, 140),
+                                  subtitle: `${it.topper}${it.air ? ` · AIR ${it.air}` : ''}${it.year ? ` · ${it.year}` : ''} · ${it.subject} · p.${qItem.page}`,
                                   url: it.url,
                                   page: qItem.page,
                                   isDrive: it.isDrive,

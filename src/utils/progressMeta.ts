@@ -59,7 +59,8 @@ export type ProgressModule =
   | 'Topper Booklets'
   | 'GS Bank'
   | 'Sociology'
-  | 'Optionals'
+  | 'Optional Questions'
+  | 'Optional Booklets'
   | 'Essay'
   | 'Mock & Studio'
   | 'Other';
@@ -119,8 +120,20 @@ export function classifyProgressKey(key: string, meta?: ProgressItemMeta): Class
     const raw = k.slice(4);
     if (!url && /^https?:\/\//i.test(raw)) url = raw;
     if (!label) label = prettifyUrlFilename(raw);
+  } else if (k.startsWith('optq:')) {
+    module = 'Optional Questions';
+    unit = 'question';
+    const raw = k.slice(5);
+    const pageMatch = raw.match(/#p(\d+)$/i);
+    const baseUrl = pageMatch ? raw.slice(0, -pageMatch[0].length) : raw;
+    const keyPage = pageMatch ? Number(pageMatch[1]) : undefined;
+    if (!page && keyPage) page = keyPage;
+    if (!url && /^https?:\/\//i.test(baseUrl)) url = baseUrl;
+    if (!label) {
+      label = `${prettifyUrlFilename(baseUrl)}${page ? ` (p.${page})` : ''}`;
+    }
   } else if (k.startsWith('opt:')) {
-    module = 'Optionals';
+    module = 'Optional Booklets';
     unit = 'booklet';
     const raw = k.slice(4);
     if (!url && /^https?:\/\//i.test(raw)) url = raw;
@@ -145,7 +158,7 @@ export function classifyProgressKey(key: string, meta?: ProgressItemMeta): Class
     unit = 'question';
     if (/^gs/i.test(rest)) module = 'GS Bank';
     else if (/^soc/i.test(rest)) module = 'Sociology';
-    else if (/^opt/i.test(rest)) module = 'Optionals';
+    else if (/^opt/i.test(rest)) module = 'Optional Questions';
     else module = 'Topper Questions';
     if (!label) label = `Question (${rest.slice(0, 36)})`;
   } else if (k.startsWith('topper:')) {
@@ -162,7 +175,13 @@ export function classifyProgressKey(key: string, meta?: ProgressItemMeta): Class
       module = 'GS Bank';
       unit = 'question';
     } else if (/^soc/i.test(k)) module = 'Sociology';
-    else if (/^opt/i.test(k)) module = 'Optionals';
+    else if (/^optq/i.test(k)) {
+      module = 'Optional Questions';
+      unit = 'question';
+    } else if (/^opt/i.test(k)) {
+      module = 'Optional Booklets';
+      unit = 'booklet';
+    }
     if (!label) label = k.slice(0, 72);
   }
 

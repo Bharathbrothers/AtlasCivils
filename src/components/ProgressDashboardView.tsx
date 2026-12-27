@@ -51,9 +51,10 @@ interface ProgressDashboardViewProps {
 const MODULE_ORDER: Array<ClassifiedProgressKey['module']> = [
   'Topper Questions',
   'Topper Booklets',
+  'Optional Questions',
+  'Optional Booklets',
   'GS Bank',
   'Sociology',
-  'Optionals',
   'Essay',
   'Mock & Studio',
   'Other',
@@ -131,9 +132,10 @@ export function ProgressDashboardView({
     [studyQueue, activeModes, activePace],
   );
 
-  const { rows, totalsByModule, doneTotal, reviewTotal } = useMemo(() => {
+  const { rows, totalsByModule, doneTotal, reviewTotal, doneByUnit } = useMemo(() => {
     const byMod: Record<string, { done: number; review: number }> = {};
     for (const m of MODULE_ORDER) byMod[m] = { done: 0, review: 0 };
+    const unitDone = { question: 0, booklet: 0, essay: 0, item: 0 };
 
     const list: Array<{
       key: string;
@@ -164,6 +166,7 @@ export function ProgressDashboardView({
       if (s === 'done') {
         d++;
         bucket.done++;
+        unitDone[info.unit] = (unitDone[info.unit] || 0) + 1;
       } else {
         r++;
         bucket.review++;
@@ -181,7 +184,7 @@ export function ProgressDashboardView({
     }
 
     list.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.label.localeCompare(b.label));
-    return { rows: list, totalsByModule: byMod, doneTotal: d, reviewTotal: r };
+    return { rows: list, totalsByModule: byMod, doneTotal: d, reviewTotal: r, doneByUnit: unitDone };
   }, [progress, progressMeta]);
 
   const mockTotals = useMemo(() => {
@@ -236,7 +239,9 @@ export function ProgressDashboardView({
         return meta.stats.gsQuestions || null;
       case 'Sociology':
         return meta.stats.sociologyQuestions || null;
-      case 'Optionals':
+      case 'Optional Questions':
+        return null;
+      case 'Optional Booklets':
         return meta.stats.optionalBooklets || null;
       case 'Essay':
         return meta.stats.essays || null;
@@ -248,10 +253,11 @@ export function ProgressDashboardView({
   const moduleUnit = (mod: ClassifiedProgressKey['module'], count: number): string => {
     switch (mod) {
       case 'Topper Questions':
+      case 'Optional Questions':
       case 'GS Bank':
         return count === 1 ? 'question' : 'questions';
       case 'Topper Booklets':
-      case 'Optionals':
+      case 'Optional Booklets':
         return count === 1 ? 'booklet' : 'booklets';
       case 'Essay':
         return count === 1 ? 'essay' : 'essays';
@@ -260,8 +266,13 @@ export function ProgressDashboardView({
     }
   };
 
-  const tqDone = totalsByModule['Topper Questions']?.done || 0;
-  const tbDone = totalsByModule['Topper Booklets']?.done || 0;
+  const unitSummary = [
+    doneByUnit.question > 0 ? `${doneByUnit.question} ${doneByUnit.question === 1 ? 'question' : 'questions'}` : '',
+    doneByUnit.booklet > 0 ? `${doneByUnit.booklet} ${doneByUnit.booklet === 1 ? 'booklet' : 'booklets'}` : '',
+    doneByUnit.essay > 0 ? `${doneByUnit.essay} ${doneByUnit.essay === 1 ? 'essay' : 'essays'}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <div className="space-y-8">
@@ -343,11 +354,7 @@ export function ProgressDashboardView({
             {doneTotal.toLocaleString()}
           </div>
           <div className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            {tqDone + tbDone > 0
-              ? `${tqDone} ${tqDone === 1 ? 'question' : 'questions'} · ${tbDone} ${tbDone === 1 ? 'booklet' : 'booklets'}`
-              : totalMarked > 0
-                ? `${donePct}% of marked items`
-                : 'Mark any item to start'}
+            {unitSummary || (totalMarked > 0 ? `${donePct}% of marked items` : 'Mark any item to start')}
           </div>
         </div>
 
