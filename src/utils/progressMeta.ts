@@ -58,7 +58,8 @@ export type ProgressModule =
   | 'Topper Questions'
   | 'Topper Booklets'
   | 'GS Bank'
-  | 'Sociology'
+  | 'Sociology Questions'
+  | 'Sociology Booklets'
   | 'Optional Questions'
   | 'Optional Booklets'
   | 'Essay'
@@ -71,6 +72,30 @@ export interface ClassifiedProgressKey {
   label: string;
   url: string;
   page?: number;
+}
+
+function shortTextHash(text: string): string {
+  const s = String(text || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36).slice(0, 6);
+}
+
+/**
+ * Generates a unique question-level progress key scoped to URL + page + question text,
+ * so multiple sub-questions starting on the same PDF page never mark each other.
+ */
+export function makeQuestionProgressKey(
+  prefix: 'optq' | 'socq',
+  url: string,
+  page: number,
+  questionText: string,
+): string {
+  const p = Math.max(1, Number(page) || 1);
+  return `${prefix}:${url}#p${p}:q${shortTextHash(questionText)}`;
 }
 
 export function prettifyUrlFilename(rawUrl: string): string {
@@ -100,7 +125,7 @@ export function classifyProgressKey(key: string, meta?: ProgressItemMeta): Class
     module = 'Topper Questions';
     unit = 'question';
     const raw = k.slice(4);
-    const pageMatch = raw.match(/#p(\d+)$/i);
+    const pageMatch = raw.match(/#p(\d+)(?::q[a-z0-9]+)?$/i);
     const baseUrl = pageMatch ? raw.slice(0, -pageMatch[0].length) : raw;
     const keyPage = pageMatch ? Number(pageMatch[1]) : undefined;
     if (!page && keyPage) page = keyPage;
@@ -114,8 +139,20 @@ export function classifyProgressKey(key: string, meta?: ProgressItemMeta): Class
     const raw = k.slice(5);
     if (!url && /^https?:\/\//i.test(raw)) url = raw;
     if (!label) label = prettifyUrlFilename(raw);
+  } else if (k.startsWith('socq:')) {
+    module = 'Sociology Questions';
+    unit = 'question';
+    const raw = k.slice(5);
+    const pageMatch = raw.match(/#p(\d+)(?::q[a-z0-9]+)?$/i);
+    const baseUrl = pageMatch ? raw.slice(0, -pageMatch[0].length) : raw;
+    const keyPage = pageMatch ? Number(pageMatch[1]) : undefined;
+    if (!page && keyPage) page = keyPage;
+    if (!url && /^https?:\/\//i.test(baseUrl)) url = baseUrl;
+    if (!label) {
+      label = `${prettifyUrlFilename(baseUrl)}${page ? ` (p.${page})` : ''}`;
+    }
   } else if (k.startsWith('soc:')) {
-    module = 'Sociology';
+    module = 'Sociology Booklets';
     unit = 'booklet';
     const raw = k.slice(4);
     if (!url && /^https?:\/\//i.test(raw)) url = raw;
@@ -124,7 +161,7 @@ export function classifyProgressKey(key: string, meta?: ProgressItemMeta): Class
     module = 'Optional Questions';
     unit = 'question';
     const raw = k.slice(5);
-    const pageMatch = raw.match(/#p(\d+)$/i);
+    const pageMatch = raw.match(/#p(\d+)(?::q[a-z0-9]+)?$/i);
     const baseUrl = pageMatch ? raw.slice(0, -pageMatch[0].length) : raw;
     const keyPage = pageMatch ? Number(pageMatch[1]) : undefined;
     if (!page && keyPage) page = keyPage;
@@ -157,7 +194,7 @@ export function classifyProgressKey(key: string, meta?: ProgressItemMeta): Class
     const rest = k.slice(2);
     unit = 'question';
     if (/^gs/i.test(rest)) module = 'GS Bank';
-    else if (/^soc/i.test(rest)) module = 'Sociology';
+    else if (/^soc/i.test(rest)) module = 'Sociology Questions';
     else if (/^opt/i.test(rest)) module = 'Optional Questions';
     else module = 'Topper Questions';
     if (!label) label = `Question (${rest.slice(0, 36)})`;
@@ -174,8 +211,13 @@ export function classifyProgressKey(key: string, meta?: ProgressItemMeta): Class
     if (/^gs/i.test(k)) {
       module = 'GS Bank';
       unit = 'question';
-    } else if (/^soc/i.test(k)) module = 'Sociology';
-    else if (/^optq/i.test(k)) {
+    } else if (/^socq/i.test(k)) {
+      module = 'Sociology Questions';
+      unit = 'question';
+    } else if (/^soc/i.test(k)) {
+      module = 'Sociology Booklets';
+      unit = 'booklet';
+    } else if (/^optq/i.test(k)) {
       module = 'Optional Questions';
       unit = 'question';
     } else if (/^opt/i.test(k)) {

@@ -187,7 +187,7 @@ function classifyKey(key, meta) {
   if (k.indexOf('ans:') === 0) {
     mod = 'Topper Questions';
     var rawAns = k.slice(4);
-    var pMatch = rawAns.match(/#p(\\d+)$/i);
+    var pMatch = rawAns.match(/#p(\\d+)(?::q[a-z0-9]+)?$/i);
     var baseAns = pMatch ? rawAns.slice(0, -pMatch[0].length) : rawAns;
     var pNum = pMatch ? Number(pMatch[1]) : 0;
     if (!url && /^https?:\\/\\//i.test(baseAns)) url = baseAns;
@@ -197,15 +197,23 @@ function classifyKey(key, meta) {
     var rawCopy = k.slice(5);
     if (!url && /^https?:\\/\\//i.test(rawCopy)) url = rawCopy;
     if (!label) label = prettifyUrlLabel(rawCopy);
+  } else if (k.indexOf('socq:') === 0) {
+    mod = 'Sociology Questions';
+    var rawSocQ = k.slice(5);
+    var spMatch = rawSocQ.match(/#p(\\d+)(?::q[a-z0-9]+)?$/i);
+    var baseSocQ = spMatch ? rawSocQ.slice(0, -spMatch[0].length) : rawSocQ;
+    var spNum = spMatch ? Number(spMatch[1]) : 0;
+    if (!url && /^https?:\\/\\//i.test(baseSocQ)) url = baseSocQ;
+    if (!label) label = prettifyUrlLabel(baseSocQ) + (spNum ? ' (p.' + spNum + ')' : '');
   } else if (k.indexOf('soc:') === 0) {
-    mod = 'Sociology';
+    mod = 'Sociology Booklets';
     var rawSoc = k.slice(4);
     if (!url && /^https?:\\/\\//i.test(rawSoc)) url = rawSoc;
     if (!label) label = prettifyUrlLabel(rawSoc);
   } else if (k.indexOf('optq:') === 0) {
     mod = 'Optional Questions';
     var rawOptQ = k.slice(5);
-    var opMatch = rawOptQ.match(/#p(\\d+)$/i);
+    var opMatch = rawOptQ.match(/#p(\\d+)(?::q[a-z0-9]+)?$/i);
     var baseOptQ = opMatch ? rawOptQ.slice(0, -opMatch[0].length) : rawOptQ;
     var opNum = opMatch ? Number(opMatch[1]) : 0;
     if (!url && /^https?:\\/\\//i.test(baseOptQ)) url = baseOptQ;
@@ -230,7 +238,7 @@ function classifyKey(key, meta) {
   } else if (k.indexOf('q:') === 0) {
     var rest = k.slice(2);
     if (/^gs/i.test(rest)) mod = 'GS Bank';
-    else if (/^soc/i.test(rest)) mod = 'Sociology';
+    else if (/^soc/i.test(rest)) mod = 'Sociology Questions';
     else if (/^opt/i.test(rest)) mod = 'Optional Questions';
     else mod = 'Topper Questions';
     if (!label) label = 'Question (' + rest.slice(0, 42) + ')';
@@ -243,7 +251,8 @@ function classifyKey(key, meta) {
     if (!label) label = prettifyUrlLabel(k);
   } else {
     if (/^gs/i.test(k)) mod = 'GS Bank';
-    else if (/^soc/i.test(k)) mod = 'Sociology';
+    else if (/^socq/i.test(k)) mod = 'Sociology Questions';
+    else if (/^soc/i.test(k)) mod = 'Sociology Booklets';
     else if (/^optq/i.test(k)) mod = 'Optional Questions';
     else if (/^opt/i.test(k)) mod = 'Optional Booklets';
     if (!label) label = k.slice(0, 90);
@@ -278,8 +287,9 @@ function writeReadableTabs(ss, payload, nowIso) {
     'Topper Booklets': { done: 0, review: 0 },
     'Optional Questions': { done: 0, review: 0 },
     'Optional Booklets': { done: 0, review: 0 },
+    'Sociology Questions': { done: 0, review: 0 },
+    'Sociology Booklets': { done: 0, review: 0 },
     'GS Bank': { done: 0, review: 0 },
-    'Sociology': { done: 0, review: 0 },
     'Essay': { done: 0, review: 0 },
     'Mock & Studio': { done: 0, review: 0 },
     'Other': { done: 0, review: 0 }
@@ -397,7 +407,7 @@ function writeReadableTabs(ss, payload, nowIso) {
     ['', '', ''],
     ['Module Breakdown', 'Done', 'In Review']
   ];
-  var modOrder = ['Topper Questions', 'Topper Booklets', 'Optional Questions', 'Optional Booklets', 'GS Bank', 'Sociology', 'Essay', 'Mock & Studio', 'Other'];
+  var modOrder = ['Topper Questions', 'Topper Booklets', 'Optional Questions', 'Optional Booklets', 'Sociology Questions', 'Sociology Booklets', 'GS Bank', 'Essay', 'Mock & Studio', 'Other'];
   for (var mi = 0; mi < modOrder.length; mi++) {
     var mName = modOrder[mi];
     dashRows.push([mName, modCounts[mName].done, modCounts[mName].review]);

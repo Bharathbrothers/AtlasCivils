@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, Loader2, Plus, RotateCcw, Search } from 'lucide-react';
 import type { PracticeQuestion, PreviewTarget, SociologyMeta, SociologyQuestionItem } from '../types';
+import { makeQuestionProgressKey } from '../utils/progressMeta';
 
 interface SociologyViewProps {
   ready: boolean;
@@ -367,9 +368,9 @@ export function SociologyView({ ready, onOpenPdf, selectedIds, onToggleSelect }:
                     type="button"
                     onClick={() =>
                       onOpenPdf({
-                        key: `soc:${it.url}`,
-                        title: `Sociology — ${it.fileName}`,
-                        subtitle: it.question.slice(0, 120),
+                        key: makeQuestionProgressKey('socq', it.url, it.page, it.question),
+                        title: it.question.slice(0, 140),
+                        subtitle: `Sociology · ${it.paper}${it.theme ? ` · ${it.theme}` : ''} · ${it.fileName} · p.${it.page}`,
                         url: it.url,
                         page: it.page,
                         isDrive: true,

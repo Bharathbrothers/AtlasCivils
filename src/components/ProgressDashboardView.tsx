@@ -53,8 +53,9 @@ const MODULE_ORDER: Array<ClassifiedProgressKey['module']> = [
   'Topper Booklets',
   'Optional Questions',
   'Optional Booklets',
+  'Sociology Questions',
+  'Sociology Booklets',
   'GS Bank',
-  'Sociology',
   'Essay',
   'Mock & Studio',
   'Other',
@@ -237,8 +238,10 @@ export function ProgressDashboardView({
         return meta.stats.copies || null;
       case 'GS Bank':
         return meta.stats.gsQuestions || null;
-      case 'Sociology':
+      case 'Sociology Questions':
         return meta.stats.sociologyQuestions || null;
+      case 'Sociology Booklets':
+        return meta.stats.sociologyFiles || null;
       case 'Optional Questions':
         return null;
       case 'Optional Booklets':
@@ -254,10 +257,12 @@ export function ProgressDashboardView({
     switch (mod) {
       case 'Topper Questions':
       case 'Optional Questions':
+      case 'Sociology Questions':
       case 'GS Bank':
         return count === 1 ? 'question' : 'questions';
       case 'Topper Booklets':
       case 'Optional Booklets':
+      case 'Sociology Booklets':
         return count === 1 ? 'booklet' : 'booklets';
       case 'Essay':
         return count === 1 ? 'essay' : 'essays';

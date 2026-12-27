@@ -7,6 +7,7 @@ import type {
   PracticeQuestion,
   PreviewTarget,
 } from '../types';
+import { makeQuestionProgressKey } from '../utils/progressMeta';
 
 interface OptionalsViewProps {
   ready: boolean;
@@ -427,7 +428,7 @@ export function OptionalsView({ ready, onOpenPdf, selectedIds, onToggleSelect }:
                     type="button"
                     onClick={() =>
                       onOpenPdf({
-                        key: `optq:${it.url}#p${it.page}`,
+                        key: makeQuestionProgressKey('optq', it.url, it.page, it.text),
                         title: it.text.slice(0, 140),
                         subtitle: `${it.topper}${it.air ? ` · AIR ${it.air}` : ''}${it.year ? ` · ${it.year}` : ''} · ${it.subject}${it.paper && it.paper !== 'General' ? ` · ${it.paper}` : ''} · p.${it.page}`,
                         url: it.url,
@@ -522,7 +523,7 @@ export function OptionalsView({ ready, onOpenPdf, selectedIds, onToggleSelect }:
                               type="button"
                               onClick={() =>
                                 onOpenPdf({
-                                  key: `optq:${it.url}#p${qItem.page}`,
+                                  key: makeQuestionProgressKey('optq', it.url, qItem.page, qItem.text),
                                   title: qItem.text.slice(0, 140),
                                   subtitle: `${it.topper}${it.air ? ` · AIR ${it.air}` : ''}${it.year ? ` · ${it.year}` : ''} · ${it.subject} · p.${qItem.page}`,
                                   url: it.url,
