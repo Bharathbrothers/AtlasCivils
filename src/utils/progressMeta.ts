@@ -54,10 +54,22 @@ export function mergeProgressMeta(
   return { ...current, ...incoming };
 }
 
+export type ProgressModule =
+  | 'Topper Questions'
+  | 'Topper Booklets'
+  | 'GS Bank'
+  | 'Sociology'
+  | 'Optionals'
+  | 'Essay'
+  | 'Mock & Studio'
+  | 'Other';
+
 export interface ClassifiedProgressKey {
-  module: 'Toppers' | 'GS Bank' | 'Sociology' | 'Optionals' | 'Essay' | 'Mock & Studio' | 'Other';
+  module: ProgressModule;
+  unit: 'question' | 'booklet' | 'essay' | 'item';
   label: string;
   url: string;
+  page?: number;
 }
 
 export function prettifyUrlFilename(rawUrl: string): string {
@@ -77,57 +89,82 @@ export function prettifyUrlFilename(rawUrl: string): string {
 
 export function classifyProgressKey(key: string, meta?: ProgressItemMeta): ClassifiedProgressKey {
   const k = String(key || '');
-  let module: ClassifiedProgressKey['module'] = 'Other';
+  let module: ProgressModule = 'Other';
+  let unit: ClassifiedProgressKey['unit'] = 'item';
   let url = meta?.url || '';
   let label = meta?.title || '';
+  let page = meta?.page ? Number(meta.page) : undefined;
 
-  if (k.startsWith('copy:')) {
-    module = 'Toppers';
+  if (k.startsWith('ans:')) {
+    module = 'Topper Questions';
+    unit = 'question';
+    const raw = k.slice(4);
+    const pageMatch = raw.match(/#p(\d+)$/i);
+    const baseUrl = pageMatch ? raw.slice(0, -pageMatch[0].length) : raw;
+    const keyPage = pageMatch ? Number(pageMatch[1]) : undefined;
+    if (!page && keyPage) page = keyPage;
+    if (!url && /^https?:\/\//i.test(baseUrl)) url = baseUrl;
+    if (!label) {
+      label = `${prettifyUrlFilename(baseUrl)}${page ? ` (p.${page})` : ''}`;
+    }
+  } else if (k.startsWith('copy:')) {
+    module = 'Topper Booklets';
+    unit = 'booklet';
     const raw = k.slice(5);
     if (!url && /^https?:\/\//i.test(raw)) url = raw;
     if (!label) label = prettifyUrlFilename(raw);
   } else if (k.startsWith('soc:')) {
     module = 'Sociology';
+    unit = 'booklet';
     const raw = k.slice(4);
     if (!url && /^https?:\/\//i.test(raw)) url = raw;
     if (!label) label = prettifyUrlFilename(raw);
   } else if (k.startsWith('opt:')) {
     module = 'Optionals';
+    unit = 'booklet';
     const raw = k.slice(4);
     if (!url && /^https?:\/\//i.test(raw)) url = raw;
     if (!label) label = prettifyUrlFilename(raw);
   } else if (k.startsWith('essay-hw:') || k.startsWith('essay-ty:') || k.startsWith('essay:')) {
     module = 'Essay';
+    unit = 'essay';
     if (!label) {
       const kind = k.startsWith('essay-hw:') ? 'Handwritten' : k.startsWith('essay-ty:') ? 'Typed' : 'Essay';
       label = `${kind} Essay (${k.split(':').slice(1).join(':')})`;
     }
   } else if (k.startsWith('mock:') || k.startsWith('hist:')) {
     module = 'Mock & Studio';
+    unit = 'question';
     if (!label) label = `Practice item (${k.split(':').slice(1).join(':').slice(0, 28)})`;
   } else if (k.startsWith('gs:') || k.startsWith('gs-')) {
     module = 'GS Bank';
+    unit = 'question';
     if (!label) label = `GS question (${k.slice(3).slice(0, 32)})`;
   } else if (k.startsWith('q:')) {
     const rest = k.slice(2);
+    unit = 'question';
     if (/^gs/i.test(rest)) module = 'GS Bank';
     else if (/^soc/i.test(rest)) module = 'Sociology';
     else if (/^opt/i.test(rest)) module = 'Optionals';
-    else module = 'Toppers';
+    else module = 'Topper Questions';
     if (!label) label = `Question (${rest.slice(0, 36)})`;
   } else if (k.startsWith('topper:')) {
-    module = 'Toppers';
+    module = 'Topper Booklets';
+    unit = 'booklet';
     if (!label) label = k.slice(7).replace(/[-_]+/g, ' ');
   } else if (/^https?:\/\//i.test(k)) {
-    module = 'Toppers';
+    module = 'Topper Booklets';
+    unit = 'booklet';
     if (!url) url = k;
     if (!label) label = prettifyUrlFilename(k);
   } else {
-    if (/^gs/i.test(k)) module = 'GS Bank';
-    else if (/^soc/i.test(k)) module = 'Sociology';
+    if (/^gs/i.test(k)) {
+      module = 'GS Bank';
+      unit = 'question';
+    } else if (/^soc/i.test(k)) module = 'Sociology';
     else if (/^opt/i.test(k)) module = 'Optionals';
     if (!label) label = k.slice(0, 72);
   }
 
-  return { module, label: label || k, url };
+  return { module, unit, label: label || k, url, page };
 }

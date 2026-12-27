@@ -184,8 +184,16 @@ function classifyKey(key, meta) {
   var label = m && m.title ? String(m.title) : '';
   var subtitle = m && m.subtitle ? String(m.subtitle) : '';
 
-  if (k.indexOf('copy:') === 0) {
-    mod = 'Toppers';
+  if (k.indexOf('ans:') === 0) {
+    mod = 'Topper Questions';
+    var rawAns = k.slice(4);
+    var pMatch = rawAns.match(/#p(\\d+)$/i);
+    var baseAns = pMatch ? rawAns.slice(0, -pMatch[0].length) : rawAns;
+    var pNum = pMatch ? Number(pMatch[1]) : 0;
+    if (!url && /^https?:\\/\\//i.test(baseAns)) url = baseAns;
+    if (!label) label = prettifyUrlLabel(baseAns) + (pNum ? ' (p.' + pNum + ')' : '');
+  } else if (k.indexOf('copy:') === 0) {
+    mod = 'Topper Booklets';
     var rawCopy = k.slice(5);
     if (!url && /^https?:\\/\\//i.test(rawCopy)) url = rawCopy;
     if (!label) label = prettifyUrlLabel(rawCopy);
@@ -216,13 +224,13 @@ function classifyKey(key, meta) {
     if (/^gs/i.test(rest)) mod = 'GS Bank';
     else if (/^soc/i.test(rest)) mod = 'Sociology';
     else if (/^opt/i.test(rest)) mod = 'Optionals';
-    else mod = 'Toppers';
+    else mod = 'Topper Questions';
     if (!label) label = 'Question (' + rest.slice(0, 42) + ')';
   } else if (k.indexOf('topper:') === 0) {
-    mod = 'Toppers';
+    mod = 'Topper Booklets';
     if (!label) label = k.slice(7).replace(/[-_]+/g, ' ');
   } else if (/^https?:\\/\\//i.test(k)) {
-    mod = 'Toppers';
+    mod = 'Topper Booklets';
     if (!url) url = k;
     if (!label) label = prettifyUrlLabel(k);
   } else {
@@ -257,7 +265,8 @@ function writeReadableTabs(ss, payload, nowIso) {
   var doneCount = 0;
   var reviewCount = 0;
   var modCounts = {
-    'Toppers': { done: 0, review: 0 },
+    'Topper Questions': { done: 0, review: 0 },
+    'Topper Booklets': { done: 0, review: 0 },
     'GS Bank': { done: 0, review: 0 },
     'Sociology': { done: 0, review: 0 },
     'Optionals': { done: 0, review: 0 },
@@ -378,7 +387,7 @@ function writeReadableTabs(ss, payload, nowIso) {
     ['', '', ''],
     ['Module Breakdown', 'Done', 'In Review']
   ];
-  var modOrder = ['Toppers', 'GS Bank', 'Sociology', 'Optionals', 'Essay', 'Mock & Studio', 'Other'];
+  var modOrder = ['Topper Questions', 'Topper Booklets', 'GS Bank', 'Sociology', 'Optionals', 'Essay', 'Mock & Studio', 'Other'];
   for (var mi = 0; mi < modOrder.length; mi++) {
     var mName = modOrder[mi];
     dashRows.push([mName, modCounts[mName].done, modCounts[mName].review]);

@@ -830,9 +830,19 @@ export function installStaticFetchAdapter() {
       const statusFilter = body.status === 'done' || body.status === 'review' || body.status === 'pending' ? body.status : '';
       const limit = Math.max(10, Math.min(80, Number(body.limit) || 40));
       let page = Math.max(1, Number(body.page) || 1);
+      const hasKeyArrays = Array.isArray(body.doneKeys) || Array.isArray(body.reviewKeys);
+      const doneKeySet = new Set<string>(Array.isArray(body.doneKeys) ? body.doneKeys.map(String) : []);
+      const reviewKeySet = new Set<string>(Array.isArray(body.reviewKeys) ? body.reviewKeys.map(String) : []);
       const doneSet = new Set<string>(Array.isArray(body.doneUrls) ? body.doneUrls.map(String) : []);
       const reviewSet = new Set<string>(Array.isArray(body.reviewUrls) ? body.reviewUrls.map(String) : []);
-      const getStatus = (u: string) => (doneSet.has(u) ? 'done' : reviewSet.has(u) ? 'review' : '');
+      const getCopyStatus = (u: string) => (doneSet.has(u) ? 'done' : reviewSet.has(u) ? 'review' : '');
+      const getAnswerStatus = (u: string, pg: number) => {
+        if (hasKeyArrays) {
+          const ak = `ans:${u}#p${pg}`;
+          return doneKeySet.has(ak) ? 'done' : reviewKeySet.has(ak) ? 'review' : '';
+        }
+        return getCopyStatus(u);
+      };
       const kws = topicId ? (store.syllabusNodes.find((n: any) => n.id === topicId)?.kw || null) : null;
 
       if (mode === 'compare') {
@@ -841,7 +851,7 @@ export function installStaticFetchAdapter() {
           if (g.items.length < minCount) return false;
           if (paper && !g.papers.includes(paper)) return false;
           if (kws && !matchesTopicKw(g.textLower, kws)) return false;
-          if (statusFilter && !g.items.some((it: any) => { const st = getStatus(it.url); return statusFilter === 'pending' ? !st : st === statusFilter; })) return false;
+          if (statusFilter && !g.items.some((it: any) => { const st = getAnswerStatus(it.url, it.page); return statusFilter === 'pending' ? !st : st === statusFilter; })) return false;
           if (q && !g.textLower.includes(q) && !g.toppersLower.includes(q)) return false;
           return true;
         });
@@ -855,7 +865,7 @@ export function installStaticFetchAdapter() {
           if (paper && r.paper !== paper) return false;
           if (yearNum && r.year !== yearNum) return false;
           if (kws && !matchesTopicKw(r.qLower, kws)) return false;
-          if (statusFilter) { const st = getStatus(r.url); if (statusFilter === 'pending' ? Boolean(st) : st !== statusFilter) return false; }
+          if (statusFilter) { const st = getAnswerStatus(r.url, r.page); if (statusFilter === 'pending' ? Boolean(st) : st !== statusFilter) return false; }
           if (q && !r.searchLower.includes(q)) return false;
           return true;
         });
@@ -870,7 +880,7 @@ export function installStaticFetchAdapter() {
         if (q && !t.searchLower.includes(q)) continue;
         const fCopies = t.copies.filter((c: any) => {
           if (paper && c.paper !== paper) return false;
-          if (statusFilter) { const st = getStatus(c.url); if (statusFilter === 'pending' ? Boolean(st) : st !== statusFilter) return false; }
+          if (statusFilter) { const st = getCopyStatus(c.url); if (statusFilter === 'pending' ? Boolean(st) : st !== statusFilter) return false; }
           return true;
         });
         if (fCopies.length) hits.push({ name: t.name, air: t.air, year: t.year, copies: fCopies });

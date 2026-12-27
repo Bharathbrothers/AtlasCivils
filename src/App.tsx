@@ -276,21 +276,65 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [queryInput]);
 
-  const { doneCount, reviewCount, doneUrls, reviewUrls } = useMemo(() => {
+  const {
+    doneCount,
+    reviewCount,
+    doneUrls,
+    reviewUrls,
+    doneKeys,
+    reviewKeys,
+    topperQDone,
+    topperQReview,
+    topperBookletDone,
+    topperBookletReview,
+  } = useMemo(() => {
     let d = 0;
     let r = 0;
+    let tqD = 0;
+    let tqR = 0;
+    let tbD = 0;
+    let tbR = 0;
     const dUrls: string[] = [];
     const rUrls: string[] = [];
+    const dKeys: string[] = [];
+    const rKeys: string[] = [];
     for (const [k, v] of Object.entries(progress)) {
       if (v?.s === 'done') {
         d++;
-        if (k.startsWith('copy:')) dUrls.push(k.slice(5));
+        if (k.startsWith('copy:')) {
+          dUrls.push(k.slice(5));
+          tbD++;
+        } else if (k.startsWith('ans:')) {
+          dKeys.push(k);
+          tqD++;
+        } else if (k.startsWith('topper:')) {
+          tbD++;
+        }
       } else if (v?.s === 'review') {
         r++;
-        if (k.startsWith('copy:')) rUrls.push(k.slice(5));
+        if (k.startsWith('copy:')) {
+          rUrls.push(k.slice(5));
+          tbR++;
+        } else if (k.startsWith('ans:')) {
+          rKeys.push(k);
+          tqR++;
+        } else if (k.startsWith('topper:')) {
+          tbR++;
+        }
       }
     }
-    return { doneCount: d, reviewCount: r, doneUrls: dUrls, reviewUrls: rUrls };
+    return {
+      doneCount: d,
+      reviewCount: r,
+      doneUrls: dUrls,
+      reviewUrls: rUrls,
+      doneKeys: dKeys,
+      reviewKeys: rKeys,
+      topperQDone: tqD,
+      topperQReview: tqR,
+      topperBookletDone: tbD,
+      topperBookletReview: tbR,
+    };
   }, [progress]);
 
   const filteredSyllabusNodes = useMemo(() => {
@@ -320,6 +364,8 @@ export default function App() {
         limit: PAGE_SIZE,
         doneUrls: statusFilter ? doneUrls : [],
         reviewUrls: statusFilter ? reviewUrls : [],
+        doneKeys: statusFilter ? doneKeys : [],
+        reviewKeys: statusFilter ? reviewKeys : [],
       }),
     })
       .then(async (res) => {
@@ -343,7 +389,7 @@ export default function App() {
       cancelled = true;
       ctrl.abort();
     };
-  }, [meta, view, toppersTab, query, paper, topicId, extra, statusFilter, page, doneUrls, reviewUrls]);
+  }, [meta, view, toppersTab, query, paper, topicId, extra, statusFilter, page, doneUrls, reviewUrls, doneKeys, reviewKeys]);
 
   const getStatus = (key: string): ProgressStatus | '' => {
     const entry = progress[key];
@@ -606,13 +652,13 @@ export default function App() {
     setPage(1);
   };
 
-  const renderStatusButtons = (key: string) => {
+  const renderStatusButtons = (key: string, info?: ProgressItemMeta) => {
     const st = getStatus(key);
     return (
       <>
         <button
           type="button"
-          onClick={() => handleSetStatus(key, 'done')}
+          onClick={() => handleSetStatus(key, 'done', info)}
           className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors"
           style={
             st === 'done'
@@ -625,7 +671,7 @@ export default function App() {
         </button>
         <button
           type="button"
-          onClick={() => handleSetStatus(key, 'review')}
+          onClick={() => handleSetStatus(key, 'review', info)}
           className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors"
           style={
             st === 'review'
@@ -1066,13 +1112,23 @@ export default function App() {
               <div className="font-mono-num flex flex-wrap gap-5 text-xs">
                 <div>
                   <span className="text-base font-medium" style={{ color: 'var(--done)' }}>
-                    {doneCount.toLocaleString()}
+                    {topperQDone.toLocaleString()}
                   </span>{' '}
-                  <span style={{ color: 'var(--text-muted)' }}>completed</span>
+                  <span style={{ color: 'var(--text-muted)' }}>
+                    {topperQDone === 1 ? 'question done' : 'questions done'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-base font-medium" style={{ color: 'var(--done)' }}>
+                    {topperBookletDone.toLocaleString()}
+                  </span>{' '}
+                  <span style={{ color: 'var(--text-muted)' }}>
+                    {topperBookletDone === 1 ? 'booklet done' : 'booklets done'}
+                  </span>
                 </div>
                 <div>
                   <span className="text-base font-medium" style={{ color: 'var(--review)' }}>
-                    {reviewCount.toLocaleString()}
+                    {(topperQReview + topperBookletReview).toLocaleString()}
                   </span>{' '}
                   <span style={{ color: 'var(--text-muted)' }}>in review</span>
                 </div>
@@ -1361,7 +1417,13 @@ export default function App() {
                             {isOpen && (
                               <ul className="mt-3 border-t" style={{ borderColor: 'var(--border-hairline)' }}>
                                 {g.items.map((it, idx) => {
-                                  const key = `copy:${it.url}`;
+                                  const key = `ans:${it.url}#p${it.page}`;
+                                  const itemMeta: ProgressItemMeta = {
+                                    title: g.text,
+                                    subtitle: `${it.topper}${it.air ? ` · AIR ${it.air}` : ''}${it.year ? ` · ${it.year}` : ''} · ${it.paper || 'GS'} · p.${it.page}`,
+                                    url: it.url,
+                                    page: it.page,
+                                  };
                                   return (
                                     <li
                                       key={`${it.url}-${it.page}-${idx}`}
@@ -1385,7 +1447,7 @@ export default function App() {
                                         )}
                                       </div>
                                       <div className="flex flex-wrap items-center gap-1.5">
-                                        {renderStatusButtons(key)}
+                                        {renderStatusButtons(key, itemMeta)}
                                         <button
                                           type="button"
                                           onClick={() =>
@@ -1416,7 +1478,13 @@ export default function App() {
 
                     {toppersTab === 'allq' &&
                       results?.rows?.map((r, idx) => {
-                        const key = `copy:${r.url}`;
+                        const key = `ans:${r.url}#p${r.page}`;
+                        const itemMeta: ProgressItemMeta = {
+                          title: r.text,
+                          subtitle: `${r.topper}${r.air ? ` · AIR ${r.air}` : ''}${r.year ? ` · ${r.year}` : ''} · ${r.paper || 'GS'} · p.${r.page}`,
+                          url: r.url,
+                          page: r.page,
+                        };
                         const st = getStatus(key);
                         return (
                           <article
@@ -1478,7 +1546,7 @@ export default function App() {
                                   </button>
                                 );
                               })()}
-                              {renderStatusButtons(key)}
+                              {renderStatusButtons(key, itemMeta)}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1516,6 +1584,12 @@ export default function App() {
                           <ul className="mt-3 border-t" style={{ borderColor: 'var(--border-hairline)' }}>
                             {t.copies.map((c, idx) => {
                               const key = `copy:${c.url}`;
+                              const itemMeta: ProgressItemMeta = {
+                                title: `${t.name} — ${c.paper || 'GS'} Booklet`,
+                                subtitle: `${c.source || 'Archive'}${t.year ? ` · ${t.year}` : ''}${c.questionCount > 0 ? ` · ${c.questionCount} questions` : ''}`,
+                                url: c.url,
+                                page: 1,
+                              };
                               return (
                                 <li
                                   key={`${c.url}-${idx}`}
@@ -1534,7 +1608,7 @@ export default function App() {
                                     )}
                                   </div>
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    {renderStatusButtons(key)}
+                                    {renderStatusButtons(key, itemMeta)}
                                     <button
                                       type="button"
                                       onClick={() =>

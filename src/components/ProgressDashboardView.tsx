@@ -49,7 +49,8 @@ interface ProgressDashboardViewProps {
 }
 
 const MODULE_ORDER: Array<ClassifiedProgressKey['module']> = [
-  'Toppers',
+  'Topper Questions',
+  'Topper Booklets',
   'GS Bank',
   'Sociology',
   'Optionals',
@@ -175,7 +176,7 @@ export function ProgressDashboardView({
         label: info.label,
         subtitle: itemMeta?.subtitle || '',
         url: info.url,
-        page: Number(itemMeta?.page || 1),
+        page: Number(itemMeta?.page || info.page || 1),
       });
     }
 
@@ -227,7 +228,9 @@ export function ProgressDashboardView({
   const moduleArchiveTotal = (mod: ClassifiedProgressKey['module']): number | null => {
     if (!meta) return null;
     switch (mod) {
-      case 'Toppers':
+      case 'Topper Questions':
+        return meta.stats.questions || null;
+      case 'Topper Booklets':
         return meta.stats.copies || null;
       case 'GS Bank':
         return meta.stats.gsQuestions || null;
@@ -241,6 +244,24 @@ export function ProgressDashboardView({
         return null;
     }
   };
+
+  const moduleUnit = (mod: ClassifiedProgressKey['module'], count: number): string => {
+    switch (mod) {
+      case 'Topper Questions':
+      case 'GS Bank':
+        return count === 1 ? 'question' : 'questions';
+      case 'Topper Booklets':
+      case 'Optionals':
+        return count === 1 ? 'booklet' : 'booklets';
+      case 'Essay':
+        return count === 1 ? 'essay' : 'essays';
+      default:
+        return count === 1 ? 'item' : 'items';
+    }
+  };
+
+  const tqDone = totalsByModule['Topper Questions']?.done || 0;
+  const tbDone = totalsByModule['Topper Booklets']?.done || 0;
 
   return (
     <div className="space-y-8">
@@ -322,7 +343,11 @@ export function ProgressDashboardView({
             {doneTotal.toLocaleString()}
           </div>
           <div className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            {totalMarked > 0 ? `${donePct}% of marked items` : 'Mark any item to start'}
+            {tqDone + tbDone > 0
+              ? `${tqDone} ${tqDone === 1 ? 'question' : 'questions'} · ${tbDone} ${tbDone === 1 ? 'booklet' : 'booklets'}`
+              : totalMarked > 0
+                ? `${donePct}% of marked items`
+                : 'Mark any item to start'}
           </div>
         </div>
 
@@ -436,7 +461,8 @@ export function ProgressDashboardView({
                     {mod}
                   </span>
                   <span className="font-mono-num" style={{ color: 'var(--text-secondary)' }}>
-                    <strong style={{ color: 'var(--done)' }}>{c.done}</strong> done ·{' '}
+                    <strong style={{ color: 'var(--done)' }}>{c.done}</strong>{' '}
+                    {moduleUnit(mod, c.done)} done ·{' '}
                     <strong style={{ color: 'var(--review)' }}>{c.review}</strong> review
                     {archiveMax ? (
                       <span style={{ color: 'var(--text-muted)' }}> (of {archiveMax.toLocaleString()})</span>

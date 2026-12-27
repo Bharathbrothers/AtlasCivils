@@ -1489,9 +1489,19 @@ async function startServer() {
     const limit = Math.max(10, Math.min(80, Number(body.limit) || 40));
     let page = Math.max(1, Number(body.page) || 1);
 
+    const hasKeyArrays = Array.isArray(body.doneKeys) || Array.isArray(body.reviewKeys);
+    const doneKeySet = new Set<string>(Array.isArray(body.doneKeys) ? body.doneKeys.map(String) : []);
+    const reviewKeySet = new Set<string>(Array.isArray(body.reviewKeys) ? body.reviewKeys.map(String) : []);
     const doneSet = new Set<string>(Array.isArray(body.doneUrls) ? body.doneUrls.map(String) : []);
     const reviewSet = new Set<string>(Array.isArray(body.reviewUrls) ? body.reviewUrls.map(String) : []);
-    const getStatus = (url: string) => (doneSet.has(url) ? 'done' : reviewSet.has(url) ? 'review' : '');
+    const getCopyStatus = (url: string) => (doneSet.has(url) ? 'done' : reviewSet.has(url) ? 'review' : '');
+    const getAnswerStatus = (url: string, pg: number) => {
+      if (hasKeyArrays) {
+        const ak = `ans:${url}#p${pg}`;
+        return doneKeySet.has(ak) ? 'done' : reviewKeySet.has(ak) ? 'review' : '';
+      }
+      return getCopyStatus(url);
+    };
 
     const topicNode = topicId ? archive.syllabusNodes.find((n) => n.id === topicId) : undefined;
     const kws = topicNode ? topicNode.kw : null;
@@ -1503,7 +1513,7 @@ async function startServer() {
         if (g.items.length < minCount) continue;
         if (paper && !g.papers.includes(paper)) continue;
         if (kws && !matchesTopicKw(g.textLower, kws)) continue;
-        if (statusFilter && !g.items.some((it) => { const st = getStatus(it.url); return statusFilter === 'pending' ? !st : st === statusFilter; })) continue;
+        if (statusFilter && !g.items.some((it) => { const st = getAnswerStatus(it.url, it.page); return statusFilter === 'pending' ? !st : st === statusFilter; })) continue;
         if (q && !g.textLower.includes(q) && !g.toppersLower.includes(q)) continue;
         hits.push(g);
       }
@@ -1522,7 +1532,7 @@ async function startServer() {
         if (yearNum && r.year !== yearNum) continue;
         if (kws && !matchesTopicKw(r.qLower, kws)) continue;
         if (statusFilter) {
-          const st = getStatus(r.url);
+          const st = getAnswerStatus(r.url, r.page);
           if (statusFilter === 'pending' ? Boolean(st) : st !== statusFilter) continue;
         }
         if (q && !r.searchLower.includes(q)) continue;
@@ -1543,7 +1553,7 @@ async function startServer() {
       const fCopies = t.copies.filter((c) => {
         if (paper && c.paper !== paper) return false;
         if (statusFilter) {
-          const st = getStatus(c.url);
+          const st = getCopyStatus(c.url);
           if (statusFilter === 'pending' ? Boolean(st) : st !== statusFilter) return false;
         }
         return true;
