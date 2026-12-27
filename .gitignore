@@ -1,10 +1,15 @@
 node_modules/
 build/
 dist/
+dist-gh/
 dist-server/
 .cache/
+.aistudio/
+public/assets/aistudio/
 coverage/
 .DS_Store
 *.log
+*.zip
+Screenshot_*
 .env*
 !.env.example
