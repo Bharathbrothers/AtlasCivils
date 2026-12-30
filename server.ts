@@ -1485,20 +1485,32 @@ async function startServer() {
     const paper = String(body.paper || '').trim();
     const topicId = String(body.topicId || '').trim();
     const extra = String(body.extra || '').trim();
-    const statusFilter = body.status === 'done' || body.status === 'review' || body.status === 'pending' ? body.status : '';
+    const statusFilter =
+      body.status === 'done' ||
+      body.status === 'review' ||
+      body.status === 'na' ||
+      body.status === 'broken' ||
+      body.status === 'pending'
+        ? body.status
+        : '';
     const limit = Math.max(10, Math.min(80, Number(body.limit) || 40));
     let page = Math.max(1, Number(body.page) || 1);
 
-    const hasKeyArrays = Array.isArray(body.doneKeys) || Array.isArray(body.reviewKeys);
+    const hasKeyArrays = Array.isArray(body.doneKeys) || Array.isArray(body.reviewKeys) || Array.isArray(body.naKeys);
     const doneKeySet = new Set<string>(Array.isArray(body.doneKeys) ? body.doneKeys.map(String) : []);
     const reviewKeySet = new Set<string>(Array.isArray(body.reviewKeys) ? body.reviewKeys.map(String) : []);
+    const naKeySet = new Set<string>(Array.isArray(body.naKeys) ? body.naKeys.map(String) : []);
     const doneSet = new Set<string>(Array.isArray(body.doneUrls) ? body.doneUrls.map(String) : []);
     const reviewSet = new Set<string>(Array.isArray(body.reviewUrls) ? body.reviewUrls.map(String) : []);
-    const getCopyStatus = (url: string) => (doneSet.has(url) ? 'done' : reviewSet.has(url) ? 'review' : '');
+    const naSet = new Set<string>(Array.isArray(body.naUrls) ? body.naUrls.map(String) : []);
+    const brokenSet = new Set<string>(Array.isArray(body.brokenUrls) ? body.brokenUrls.map(String) : []);
+    const getCopyStatus = (url: string) =>
+      brokenSet.has(url) ? 'broken' : doneSet.has(url) ? 'done' : reviewSet.has(url) ? 'review' : naSet.has(url) ? 'na' : '';
     const getAnswerStatus = (url: string, pg: number) => {
+      if (brokenSet.has(url)) return 'broken';
       if (hasKeyArrays) {
         const ak = `ans:${url}#p${pg}`;
-        return doneKeySet.has(ak) ? 'done' : reviewKeySet.has(ak) ? 'review' : '';
+        return doneKeySet.has(ak) ? 'done' : reviewKeySet.has(ak) ? 'review' : naKeySet.has(ak) ? 'na' : '';
       }
       return getCopyStatus(url);
     };

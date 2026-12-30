@@ -9,12 +9,17 @@ import {
 import { downloadApiFile } from '../utils/download';
 import { getConfiguredPdfProxyUrl, saveConfiguredPdfProxyUrl } from '../utils/pdfProxy';
 import { PROGRESS_META_KEY, type ProgressMetaMap } from '../utils/progressMeta';
-
-const TOPPERS_KEY = 'upsc-toppers-progress';
-const GS_KEY = 'upsc-progress';
-const SYNC_URL_KEY = 'bp-open-sync-url';
-const SYNC_TOKEN_KEY = 'bp-open-sync-token';
-const LAST_SYNC_KEY = 'civilsatlas-last-sync-at';
+import {
+  GS_KEY,
+  TOPPERS_KEY,
+  buildProgressPayload,
+  isValidAppsScriptUrl,
+  pushProgressToSheet,
+  readSyncConfig,
+  saveAutoSyncEnabled,
+  saveLastSyncAt,
+  saveSyncCredentials,
+} from '../utils/sheetSync';
 
 export interface RestoredSyncBundle {
   toppersProgress?: ProgressMap;
@@ -31,6 +36,10 @@ interface SyncModalProps {
   studyQueue: PracticeQuestion[];
   mockHistory: MockSessionRecord[];
   selectedTopicIds: string[];
+  autoSyncEnabled: boolean;
+  lastSyncAt: string;
+  onAutoSyncChange: (enabled: boolean) => void;
+  onSynced?: (updatedAt: string, direction: 'push' | 'pull') => void;
   onImport: (next: ProgressMap) => void;
   onRestoreBundle?: (bundle: RestoredSyncBundle) => void;
   onOpenDashboard?: () => void;
@@ -45,6 +54,10 @@ export function SyncModal({
   studyQueue,
   mockHistory,
   selectedTopicIds,
+  autoSyncEnabled,
+  lastSyncAt: lastSyncAtProp,
+  onAutoSyncChange,
+  onSynced,
   onImport,
   onRestoreBundle,
   onOpenDashboard,
@@ -53,7 +66,7 @@ export function SyncModal({
 }: SyncModalProps) {
   const [syncUrl, setSyncUrl] = useState('');
   const [syncToken, setSyncToken] = useState('');
-  const [lastSyncAt, setLastSyncAt] = useState('');
+  const [lastSyncAt, setLastSyncAt] = useState(lastSyncAtProp);
   const [proxyUrl, setProxyUrl] = useState('');
   const [feedback, setFeedback] = useState('');
   const [feedbackError, setFeedbackError] = useState(false);
@@ -61,18 +74,19 @@ export function SyncModal({
   const [copyBusy, setCopyBusy] = useState(false);
 
   useEffect(() => {
+    setLastSyncAt(lastSyncAtProp);
+  }, [lastSyncAtProp]);
+
+  useEffect(() => {
     if (!open) return;
-    try {
-      setSyncUrl(localStorage.getItem(SYNC_URL_KEY) || '');
-      setSyncToken(localStorage.getItem(SYNC_TOKEN_KEY) || '');
-      setLastSyncAt(localStorage.getItem(LAST_SYNC_KEY) || '');
-      setProxyUrl(getConfiguredPdfProxyUrl());
-    } catch {
-      // ignore
-    }
+    const cfg = readSyncConfig();
+    setSyncUrl(cfg.url);
+    setSyncToken(cfg.token);
+    setLastSyncAt(lastSyncAtProp || cfg.lastSyncAt);
+    setProxyUrl(getConfiguredPdfProxyUrl());
     setFeedback('');
     setFeedbackError(false);
-  }, [open]);
+  }, [open, lastSyncAtProp]);
 
   if (!open) return null;
 
@@ -81,50 +95,14 @@ export function SyncModal({
     setFeedbackError(isError);
   };
 
-  const recordLastSync = (iso?: string) => {
-    const val = iso || new Date().toISOString();
+  const recordLastSync = (iso: string | undefined, direction: 'push' | 'pull') => {
+    const val = saveLastSyncAt(iso);
     setLastSyncAt(val);
-    try {
-      localStorage.setItem(LAST_SYNC_KEY, val);
-    } catch {
-      // ignore
-    }
+    if (onSynced) onSynced(val, direction);
   };
 
-  const collectExport = (): Record<string, unknown> => {
-    let gsData: Record<string, unknown> = {};
-    try {
-      const raw = localStorage.getItem(GS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          gsData = parsed as Record<string, unknown>;
-        }
-      }
-    } catch {
-      // ignore
-    }
-    const out: Record<string, unknown> = {
-      exportedAt: new Date().toISOString(),
-      [TOPPERS_KEY]: progress,
-      [PROGRESS_META_KEY]: progressMeta,
-      [GS_KEY]: gsData,
-      [QUEUE_STORAGE_KEY]: studyQueue,
-      [HISTORY_STORAGE_KEY]: mockHistory,
-      [SYLLABUS_SELECTION_KEY]: selectedTopicIds,
-    };
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && (k.startsWith('pre-') || k.startsWith('soc-'))) {
-          out[k] = localStorage.getItem(k);
-        }
-      }
-    } catch {
-      // ignore
-    }
-    return out;
-  };
+  const collectExport = (): Record<string, unknown> =>
+    buildProgressPayload({ progress, progressMeta, studyQueue, mockHistory, selectedTopicIds });
 
   const applyImportedPayload = (payload: Record<string, unknown>) => {
     const bundle: RestoredSyncBundle = {};
@@ -211,17 +189,28 @@ export function SyncModal({
 
   const validateSyncUrl = (): string | null => {
     const trimmed = syncUrl.trim();
-    if (!trimmed.startsWith('https://script.google.com/')) {
+    if (!isValidAppsScriptUrl(trimmed)) {
       setStatus('Enter a valid Apps Script /exec URL (starts with https://script.google.com/).', true);
       return null;
     }
-    try {
-      localStorage.setItem(SYNC_URL_KEY, trimmed);
-      localStorage.setItem(SYNC_TOKEN_KEY, syncToken.trim());
-    } catch {
-      // ignore
-    }
+    saveSyncCredentials(trimmed, syncToken);
     return trimmed;
+  };
+
+  const handleToggleAutoSync = () => {
+    if (!autoSyncEnabled) {
+      const trimmed = validateSyncUrl();
+      if (!trimmed) return;
+      saveAutoSyncEnabled(true);
+      onAutoSyncChange(true);
+      setStatus('Auto-sync enabled. Changes will push automatically to your Google Sheet a few seconds after you mark items.');
+      onToast('Auto-sync enabled.');
+    } else {
+      saveAutoSyncEnabled(false);
+      onAutoSyncChange(false);
+      setStatus('Auto-sync turned off. Use Push Progress whenever you want to save to your Sheet.');
+      onToast('Auto-sync disabled.');
+    }
   };
 
   const handleTest = async () => {
@@ -259,25 +248,15 @@ export function SyncModal({
     setBusy(true);
     setStatus('Pushing progress…');
     try {
-      const res = await fetch(trimmed, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'save', token: syncToken.trim(), data: collectExport() }),
-      });
-      const j = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        error?: string;
-        updatedAt?: string;
-        doneCount?: number;
-        reviewCount?: number;
-        topperCount?: number;
-        mockCount?: number;
-      };
-      if (!res.ok || j.ok === false) throw new Error(j.error || `HTTP ${res.status}`);
-      recordLastSync(j.updatedAt);
+      const j = await pushProgressToSheet(trimmed, syncToken, collectExport());
+      if (!j.ok) throw new Error(j.error || 'Push failed');
+      recordLastSync(j.updatedAt, 'push');
       const summary =
-        typeof j.doneCount === 'number' || typeof j.reviewCount === 'number'
-          ? ` (${j.doneCount || 0} done, ${j.reviewCount || 0} review, ${j.mockCount || 0} sessions)`
+        typeof j.doneCount === 'number' ||
+        typeof j.reviewCount === 'number' ||
+        typeof j.naCount === 'number' ||
+        typeof j.brokenCount === 'number'
+          ? ` (${j.doneCount || 0} done, ${j.reviewCount || 0} review${j.naCount ? `, ${j.naCount} Q N/A` : ''}${j.brokenCount ? `, ${j.brokenCount} broken PDF` : ''}, ${j.mockCount || 0} sessions)`
           : typeof j.topperCount === 'number'
             ? ` (${j.topperCount} marked, ${j.mockCount || 0} sessions)`
             : '';
@@ -315,7 +294,7 @@ export function SyncModal({
         return;
       }
       applyImportedPayload(payload);
-      recordLastSync(j.updatedAt);
+      recordLastSync(j.updatedAt, 'pull');
       setStatus('Progress pulled and merged.');
       onToast('Progress synced from Google Sheet.');
     } catch (err) {
@@ -533,6 +512,40 @@ export function SyncModal({
                   color: 'var(--text-primary)',
                 }}
               />
+            </div>
+            <div
+              className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: autoSyncEnabled ? 'var(--accent)' : 'var(--border-hairline)',
+              }}
+            >
+              <label htmlFor="auto-sync-switch" className="min-w-0 flex-1 cursor-pointer">
+                <div className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                  Auto-sync to Google Sheet
+                </div>
+                <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Automatically pushes progress a couple of seconds after you mark items or finish a session.
+                </div>
+              </label>
+              <button
+                id="auto-sync-switch"
+                type="button"
+                role="switch"
+                aria-checked={autoSyncEnabled}
+                aria-label="Toggle auto-sync to Google Sheet"
+                onClick={handleToggleAutoSync}
+                className="relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors"
+                style={{
+                  backgroundColor: autoSyncEnabled ? 'var(--accent)' : 'var(--border-strong)',
+                }}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                    autoSyncEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
             </div>
             <div className="flex flex-wrap gap-2 pt-1">
               <button

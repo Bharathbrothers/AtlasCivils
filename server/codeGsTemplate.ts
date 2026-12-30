@@ -144,8 +144,8 @@ function countObjectKeys(val) {
 }
 
 /**
- * Parses both object entries { s: 'done' | 'review', d: 'YYYY-MM-DD' }
- * and legacy plain string entries ('done' / 'review').
+ * Parses both object entries { s: 'done' | 'review' | 'na' | 'broken', d: 'YYYY-MM-DD' }
+ * and legacy plain string entries ('done' / 'review' / 'na' / 'broken').
  */
 function parseProgressEntry(val) {
   if (val && typeof val === 'object' && !Array.isArray(val)) {
@@ -245,6 +245,11 @@ function classifyKey(key, meta) {
   } else if (k.indexOf('topper:') === 0) {
     mod = 'Topper Booklets';
     if (!label) label = k.slice(7).replace(/[-_]+/g, ' ');
+  } else if (k.indexOf('link:') === 0) {
+    mod = 'Other';
+    var rawLink = k.slice(5);
+    if (!url && /^https?:\\/\\//i.test(rawLink)) url = rawLink;
+    if (!label) label = prettifyUrlLabel(rawLink);
   } else if (/^https?:\\/\\//i.test(k)) {
     mod = 'Topper Booklets';
     if (!url) url = k;
@@ -282,17 +287,19 @@ function writeReadableTabs(ss, payload, nowIso) {
 
   var doneCount = 0;
   var reviewCount = 0;
+  var naCount = 0;
+  var brokenCount = 0;
   var modCounts = {
-    'Topper Questions': { done: 0, review: 0 },
-    'Topper Booklets': { done: 0, review: 0 },
-    'Optional Questions': { done: 0, review: 0 },
-    'Optional Booklets': { done: 0, review: 0 },
-    'Sociology Questions': { done: 0, review: 0 },
-    'Sociology Booklets': { done: 0, review: 0 },
-    'GS Bank': { done: 0, review: 0 },
-    'Essay': { done: 0, review: 0 },
-    'Mock & Studio': { done: 0, review: 0 },
-    'Other': { done: 0, review: 0 }
+    'Topper Questions': { done: 0, review: 0, na: 0, broken: 0 },
+    'Topper Booklets': { done: 0, review: 0, na: 0, broken: 0 },
+    'Optional Questions': { done: 0, review: 0, na: 0, broken: 0 },
+    'Optional Booklets': { done: 0, review: 0, na: 0, broken: 0 },
+    'Sociology Questions': { done: 0, review: 0, na: 0, broken: 0 },
+    'Sociology Booklets': { done: 0, review: 0, na: 0, broken: 0 },
+    'GS Bank': { done: 0, review: 0, na: 0, broken: 0 },
+    'Essay': { done: 0, review: 0, na: 0, broken: 0 },
+    'Mock & Studio': { done: 0, review: 0, na: 0, broken: 0 },
+    'Other': { done: 0, review: 0, na: 0, broken: 0 }
   };
   var markedRows = [];
 
@@ -310,6 +317,12 @@ function writeReadableTabs(ss, payload, nowIso) {
       } else if (parsed.status === 'review') {
         reviewCount++;
         bucket.review++;
+      } else if (parsed.status === 'na') {
+        naCount++;
+        bucket.na++;
+      } else if (parsed.status === 'broken') {
+        brokenCount++;
+        bucket.broken++;
       }
       markedRows.push([
         safeCell(info.module),
@@ -388,36 +401,40 @@ function writeReadableTabs(ss, payload, nowIso) {
   });
 
   // 1. Dashboard tab (always clear, human-readable overview)
-  var dash = getOrCreateSheet(ss, SHEET_DASHBOARD, ['CivilsAtlas Progress Overview', 'Value', 'Details']);
+  var dash = getOrCreateSheet(ss, SHEET_DASHBOARD, ['CivilsAtlas Progress Overview', 'Value', 'Details', '', '']);
   dash.clearContents();
   var dashRows = [
-    ['CivilsAtlas Progress Overview', 'Value', 'Details'],
-    ['Last Synced', nowIso.replace('T', ' ').slice(0, 19) + ' UTC', 'Pulled automatically across devices'],
-    ['Total Marked Items', doneCount + reviewCount, doneCount + ' done, ' + reviewCount + ' in review'],
-    ['Completed (Done)', doneCount, 'Across all CivilsAtlas modules'],
-    ['Marked for Review', reviewCount, 'Needs revision / revisit'],
-    ['Saved Mock / Brainstorm Sessions', history.length, totalAttempted + ' of ' + totalMockQuestions + ' questions attempted'],
-    ['Total Practice Time', (Math.round((totalActualSeconds / 60) * 10) / 10) + ' min', (Math.round((totalActualSeconds / 3600) * 100) / 100) + ' hours logged'],
-    ['Brainstorm Outlines Saved', brainstormRows.length, 'Full notes inside BrainstormNotes tab'],
-    ['Study Queue Selected Questions', queue.length, 'Listed inside StudyQueue tab'],
-    ['Selected Syllabus Topics', topics.length, 'Topics selected in Mock & Brainstorm Studio'],
-    ['GS Bank Local Entries', countObjectKeys(gs), 'Listed inside GSBankProgress tab'],
-    ['Prelims Keys Synced', prelimsKeys, 'Saved Prelims module entries'],
-    ['Sociology Extra Keys Synced', socKeys, 'Saved Sociology module preferences'],
-    ['', '', ''],
-    ['Module Breakdown', 'Done', 'In Review']
+    ['CivilsAtlas Progress Overview', 'Value', 'Details', '', ''],
+    ['Last Synced', nowIso.replace('T', ' ').slice(0, 19) + ' UTC', 'Pulled automatically across devices', '', ''],
+    ['Total Marked Items', doneCount + reviewCount + naCount + brokenCount, doneCount + ' done, ' + reviewCount + ' in review, ' + naCount + ' Q N/A, ' + brokenCount + ' broken PDF', '', ''],
+    ['Completed (Done)', doneCount, 'Across all CivilsAtlas modules', '', ''],
+    ['Marked for Review', reviewCount, 'Needs revision / revisit', '', ''],
+    ['Question Not Attempted (N/A)', naCount, 'Specific question not attempted by topper', '', ''],
+    ['Broken PDF Links', brokenCount, 'Entire PDF link not working', '', ''],
+    ['Saved Mock / Brainstorm Sessions', history.length, totalAttempted + ' of ' + totalMockQuestions + ' questions attempted', '', ''],
+    ['Total Practice Time', (Math.round((totalActualSeconds / 60) * 10) / 10) + ' min', (Math.round((totalActualSeconds / 3600) * 100) / 100) + ' hours logged', '', ''],
+    ['Brainstorm Outlines Saved', brainstormRows.length, 'Full notes inside BrainstormNotes tab', '', ''],
+    ['Study Queue Selected Questions', queue.length, 'Listed inside StudyQueue tab', '', ''],
+    ['Selected Syllabus Topics', topics.length, 'Topics selected in Mock & Brainstorm Studio', '', ''],
+    ['GS Bank Local Entries', countObjectKeys(gs), 'Listed inside GSBankProgress tab', '', ''],
+    ['Prelims Keys Synced', prelimsKeys, 'Saved Prelims module entries', '', ''],
+    ['Sociology Extra Keys Synced', socKeys, 'Saved Sociology module preferences', '', ''],
+    ['', '', '', '', ''],
+    ['Module Breakdown', 'Done', 'In Review', 'Q N/A', 'Broken PDF']
   ];
   var modOrder = ['Topper Questions', 'Topper Booklets', 'Optional Questions', 'Optional Booklets', 'Sociology Questions', 'Sociology Booklets', 'GS Bank', 'Essay', 'Mock & Studio', 'Other'];
   for (var mi = 0; mi < modOrder.length; mi++) {
     var mName = modOrder[mi];
-    dashRows.push([mName, modCounts[mName].done, modCounts[mName].review]);
+    dashRows.push([mName, modCounts[mName].done, modCounts[mName].review, modCounts[mName].na, modCounts[mName].broken]);
   }
-  dash.getRange(1, 1, dashRows.length, 3).setValues(dashRows);
-  styleHeader(dash, 3);
-  dash.getRange(15, 1, 1, 3).setFontWeight('bold').setBackground('#EEF2F6');
+  dash.getRange(1, 1, dashRows.length, 5).setValues(dashRows);
+  styleHeader(dash, 5);
+  dash.getRange(17, 1, 1, 5).setFontWeight('bold').setBackground('#EEF2F6');
   dash.setColumnWidth(1, 260);
   dash.setColumnWidth(2, 160);
   dash.setColumnWidth(3, 300);
+  dash.setColumnWidth(4, 110);
+  dash.setColumnWidth(5, 110);
   try {
     ss.setActiveSheet(dash);
     ss.moveActiveSheet(1);
@@ -538,12 +555,16 @@ function savePayload(ss, payload) {
   var toppers = payload['upsc-toppers-progress'];
   var doneCount = 0;
   var reviewCount = 0;
+  var naCount = 0;
+  var brokenCount = 0;
   if (toppers && typeof toppers === 'object' && !Array.isArray(toppers)) {
     var keys = Object.keys(toppers);
     for (var k = 0; k < keys.length; k++) {
       var st = parseProgressEntry(toppers[keys[k]]).status;
       if (st === 'done') doneCount++;
       else if (st === 'review') reviewCount++;
+      else if (st === 'na') naCount++;
+      else if (st === 'broken') brokenCount++;
     }
   }
 
@@ -554,7 +575,9 @@ function savePayload(ss, payload) {
     bytes: serialized.length,
     doneCount: doneCount,
     reviewCount: reviewCount,
-    topperCount: doneCount + reviewCount,
+    naCount: naCount,
+    brokenCount: brokenCount,
+    topperCount: doneCount + reviewCount + naCount + brokenCount,
     mockCount: Array.isArray(payload['civilsatlas-mock-history-v1']) ? payload['civilsatlas-mock-history-v1'].length : 0,
     queueCount: Array.isArray(payload['civilsatlas-study-queue-v1']) ? payload['civilsatlas-study-queue-v1'].length : 0
   });

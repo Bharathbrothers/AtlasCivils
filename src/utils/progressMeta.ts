@@ -98,6 +98,37 @@ export function makeQuestionProgressKey(
   return `${prefix}:${url}#p${p}:q${shortTextHash(questionText)}`;
 }
 
+/**
+ * Returns true if a progress key targets a single question rather than an entire booklet/PDF.
+ */
+export function isQuestionProgressKey(key: string): boolean {
+  const k = String(key || '');
+  return (
+    k.startsWith('ans:') ||
+    k.startsWith('optq:') ||
+    k.startsWith('socq:') ||
+    k.startsWith('gs:') ||
+    k.startsWith('gs-') ||
+    k.startsWith('mock:') ||
+    k.startsWith('hist:') ||
+    k.startsWith('q:')
+  );
+}
+
+/**
+ * Resolves the PDF/booklet-level key used when marking an entire PDF link as broken,
+ * so a single broken mark applies across every question pointing to that URL.
+ */
+export function getBrokenPdfKey(itemKey: string, url: string): string {
+  const u = String(url || '').trim();
+  const k = String(itemKey || '');
+  if (!u) return k;
+  if (k.startsWith('ans:') || k.startsWith('copy:')) return `copy:${u}`;
+  if (k.startsWith('optq:') || k.startsWith('opt:')) return `opt:${u}`;
+  if (k.startsWith('socq:') || k.startsWith('soc:')) return `soc:${u}`;
+  return `link:${u}`;
+}
+
 export function prettifyUrlFilename(rawUrl: string): string {
   try {
     const u = new URL(rawUrl);
@@ -202,6 +233,12 @@ export function classifyProgressKey(key: string, meta?: ProgressItemMeta): Class
     module = 'Topper Booklets';
     unit = 'booklet';
     if (!label) label = k.slice(7).replace(/[-_]+/g, ' ');
+  } else if (k.startsWith('link:')) {
+    module = 'Other';
+    unit = 'booklet';
+    const raw = k.slice(5);
+    if (!url && /^https?:\/\//i.test(raw)) url = raw;
+    if (!label) label = prettifyUrlFilename(raw);
   } else if (/^https?:\/\//i.test(k)) {
     module = 'Topper Booklets';
     unit = 'booklet';

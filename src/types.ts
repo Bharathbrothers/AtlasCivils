@@ -11,7 +11,7 @@ export type AppView =
   | 'diagnostics';
 
 export type ToppersTab = 'compare' | 'allq' | 'topper';
-export type ProgressStatus = 'done' | 'review';
+export type ProgressStatus = 'done' | 'review' | 'na' | 'broken';
 
 export interface FileLoadProgress {
   name: string;

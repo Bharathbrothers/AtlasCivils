@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
+  Ban,
   Bookmark,
   Check,
   Clock,
   Download,
   ExternalLink,
+  Link2Off,
   RefreshCw,
   Search,
   Trash2,
@@ -23,7 +25,9 @@ import type {
 } from '../types';
 import {
   classifyProgressKey,
+  isQuestionProgressKey,
   type ClassifiedProgressKey,
+  type ProgressItemMeta,
   type ProgressMetaMap,
 } from '../utils/progressMeta';
 import { estimateSetBreakdown, formatDuration } from '../utils/studyTime';
@@ -41,11 +45,14 @@ interface ProgressDashboardViewProps {
   activeModes: StudyMode[];
   activePace: StudyPace;
   onSetStatus: (key: string, next: ProgressStatus) => void;
+  onToggleBrokenPdf?: (key: string, url: string, meta?: ProgressItemMeta) => void;
   onOpenSync: () => void;
   onOpenPdf: (target: PreviewTarget) => void;
   onNavigate: (view: AppView) => void;
   onExportJson: () => void;
   onImportJsonFile: (file: File | undefined) => void;
+  lastSyncAt?: string;
+  autoSyncEnabled?: boolean;
 }
 
 const MODULE_ORDER: Array<ClassifiedProgressKey['module']> = [
@@ -113,17 +120,20 @@ export function ProgressDashboardView({
   activeModes,
   activePace,
   onSetStatus,
+  onToggleBrokenPdf,
   onOpenSync,
   onOpenPdf,
   onNavigate,
   onExportJson,
   onImportJsonFile,
+  lastSyncAt: lastSyncAtProp,
+  autoSyncEnabled,
 }: ProgressDashboardViewProps) {
   const [search, setSearch] = useState('');
   const [modFilter, setModFilter] = useState<string>('');
-  const [statusFilter, setStatusFilter] = useState<'' | 'done' | 'review'>('');
+  const [statusFilter, setStatusFilter] = useState<'' | 'done' | 'review' | 'na' | 'broken'>('');
 
-  const lastSyncAt = readLastSyncAt();
+  const lastSyncAt = lastSyncAtProp || readLastSyncAt();
   const gsLocalCount = useMemo(() => countGsLocalEntries(), [progress, lastSyncAt]);
   const prelimsKeyCount = useMemo(() => countPrefixedLocalKeys('pre-'), [progress, lastSyncAt]);
   const socExtraKeyCount = useMemo(() => countPrefixedLocalKeys('soc-'), [progress, lastSyncAt]);
@@ -133,9 +143,9 @@ export function ProgressDashboardView({
     [studyQueue, activeModes, activePace],
   );
 
-  const { rows, totalsByModule, doneTotal, reviewTotal, doneByUnit } = useMemo(() => {
-    const byMod: Record<string, { done: number; review: number }> = {};
-    for (const m of MODULE_ORDER) byMod[m] = { done: 0, review: 0 };
+  const { rows, totalsByModule, doneTotal, reviewTotal, naTotal, brokenTotal, doneByUnit } = useMemo(() => {
+    const byMod: Record<string, { done: number; review: number; na: number; broken: number }> = {};
+    for (const m of MODULE_ORDER) byMod[m] = { done: 0, review: 0, na: 0, broken: 0 };
     const unitDone = { question: 0, booklet: 0, essay: 0, item: 0 };
 
     const list: Array<{
@@ -151,6 +161,8 @@ export function ProgressDashboardView({
 
     let d = 0;
     let r = 0;
+    let n = 0;
+    let b = 0;
     for (const [k, raw] of Object.entries(progress)) {
       const s =
         typeof raw === 'string'
@@ -158,7 +170,7 @@ export function ProgressDashboardView({
           : raw && typeof raw === 'object'
             ? String(raw.s || '')
             : '';
-      if (s !== 'done' && s !== 'review') continue;
+      if (s !== 'done' && s !== 'review' && s !== 'na' && s !== 'broken') continue;
       const date =
         raw && typeof raw === 'object' && typeof raw.d === 'string' ? raw.d : '';
       const itemMeta = progressMeta[k];
@@ -168,9 +180,15 @@ export function ProgressDashboardView({
         d++;
         bucket.done++;
         unitDone[info.unit] = (unitDone[info.unit] || 0) + 1;
-      } else {
+      } else if (s === 'review') {
         r++;
         bucket.review++;
+      } else if (s === 'na') {
+        n++;
+        bucket.na++;
+      } else {
+        b++;
+        bucket.broken++;
       }
       list.push({
         key: k,
@@ -185,7 +203,15 @@ export function ProgressDashboardView({
     }
 
     list.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.label.localeCompare(b.label));
-    return { rows: list, totalsByModule: byMod, doneTotal: d, reviewTotal: r, doneByUnit: unitDone };
+    return {
+      rows: list,
+      totalsByModule: byMod,
+      doneTotal: d,
+      reviewTotal: r,
+      naTotal: n,
+      brokenTotal: b,
+      doneByUnit: unitDone,
+    };
   }, [progress, progressMeta]);
 
   const mockTotals = useMemo(() => {
@@ -225,7 +251,7 @@ export function ProgressDashboardView({
     });
   }, [rows, search, modFilter, statusFilter]);
 
-  const totalMarked = doneTotal + reviewTotal;
+  const totalMarked = doneTotal + reviewTotal + naTotal + brokenTotal;
   const donePct = totalMarked > 0 ? Math.round((doneTotal / totalMarked) * 100) : 0;
   const practiceMin = Math.round(mockTotals.actualSec / 60);
 
@@ -295,8 +321,10 @@ export function ProgressDashboardView({
           </p>
           <p className="font-mono-num mt-2 text-xs" style={{ color: 'var(--text-muted)' }}>
             {lastSyncAt
-              ? `Last Google Sheet sync: ${new Date(lastSyncAt).toLocaleString()}`
-              : 'Not yet synced to Google Sheets — saving automatically in this browser.'}
+              ? `Last Google Sheet sync: ${new Date(lastSyncAt).toLocaleString()}${autoSyncEnabled ? ' · Auto-sync on' : ''}`
+              : autoSyncEnabled
+                ? 'Auto-sync is on — waiting for your next change to push to Google Sheets.'
+                : 'Not yet synced to Google Sheets — saving automatically in this browser.'}
           </p>
         </div>
 
@@ -374,7 +402,12 @@ export function ProgressDashboardView({
             {reviewTotal.toLocaleString()}
           </div>
           <div className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            Flagged to revisit
+            {[
+              naTotal > 0 ? `${naTotal.toLocaleString()} Q N/A` : '',
+              brokenTotal > 0 ? `${brokenTotal.toLocaleString()} broken PDF` : '',
+            ]
+              .filter(Boolean)
+              .join(' · ') || 'Flagged to revisit'}
           </div>
         </div>
 
@@ -449,18 +482,28 @@ export function ProgressDashboardView({
             Completion by module
           </h2>
           <span className="font-mono-num text-xs" style={{ color: 'var(--text-muted)' }}>
-            {totalMarked.toLocaleString()} total marked · {gsLocalCount} GS Bank entries · {prelimsKeyCount} Prelims keys · {socExtraKeyCount} Sociology prefs
+            {totalMarked.toLocaleString()} total marked
+            {naTotal > 0 || brokenTotal > 0
+              ? ` (${[
+                  naTotal > 0 ? `${naTotal.toLocaleString()} Q N/A` : '',
+                  brokenTotal > 0 ? `${brokenTotal.toLocaleString()} broken PDF` : '',
+                ]
+                  .filter(Boolean)
+                  .join(', ')})`
+              : ''}{' '}
+            · {gsLocalCount} GS Bank entries · {prelimsKeyCount} Prelims keys · {socExtraKeyCount} Sociology prefs
           </span>
         </div>
 
         <div className="mt-5 grid gap-4 md:grid-cols-2">
           {MODULE_ORDER.map((mod) => {
-            const c = totalsByModule[mod] || { done: 0, review: 0 };
-            const modTotal = c.done + c.review;
+            const c = totalsByModule[mod] || { done: 0, review: 0, na: 0, broken: 0 };
+            const modTotal = c.done + c.review + c.na + c.broken;
             const archiveMax = moduleArchiveTotal(mod);
             const barBase = Math.max(modTotal, totalMarked > 0 ? totalMarked : 1);
             const doneWidth = Math.round((c.done / barBase) * 100);
             const revWidth = Math.round((c.review / barBase) * 100);
+            const extraWidth = Math.round(((c.na + c.broken) / barBase) * 100);
 
             return (
               <div
@@ -476,6 +519,16 @@ export function ProgressDashboardView({
                     <strong style={{ color: 'var(--done)' }}>{c.done}</strong>{' '}
                     {moduleUnit(mod, c.done)} done ·{' '}
                     <strong style={{ color: 'var(--review)' }}>{c.review}</strong> review
+                    {c.na > 0 ? (
+                      <>
+                        {' '}· <strong style={{ color: 'var(--text-muted)' }}>{c.na}</strong> N/A
+                      </>
+                    ) : null}
+                    {c.broken > 0 ? (
+                      <>
+                        {' '}· <strong style={{ color: 'var(--text-muted)' }}>{c.broken}</strong> broken
+                      </>
+                    ) : null}
                     {archiveMax ? (
                       <span style={{ color: 'var(--text-muted)' }}> (of {archiveMax.toLocaleString()})</span>
                     ) : null}
@@ -495,6 +548,12 @@ export function ProgressDashboardView({
                     <div
                       className="h-full transition-all"
                       style={{ width: `${revWidth}%`, backgroundColor: 'var(--review)' }}
+                    />
+                  )}
+                  {extraWidth > 0 && (
+                    <div
+                      className="h-full transition-all"
+                      style={{ width: `${extraWidth}%`, backgroundColor: 'var(--border-strong)' }}
                     />
                   )}
                 </div>
@@ -637,7 +696,7 @@ export function ProgressDashboardView({
             </select>
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as '' | 'done' | 'review')}
+              onChange={(e) => setStatusFilter(e.target.value as '' | 'done' | 'review' | 'na' | 'broken')}
               aria-label="Filter by status"
               className="rounded-md border px-2.5 py-1.5 text-xs"
               style={{
@@ -649,6 +708,8 @@ export function ProgressDashboardView({
               <option value="">All statuses</option>
               <option value="done">Done</option>
               <option value="review">In Review</option>
+              <option value="na">Question N/A</option>
+              <option value="broken">Broken PDF Link</option>
             </select>
           </div>
         </div>
@@ -656,7 +717,7 @@ export function ProgressDashboardView({
         {filteredRows.length === 0 ? (
           <p className="mt-5 text-sm" style={{ color: 'var(--text-muted)' }}>
             {rows.length === 0
-              ? 'No items marked Done or Review yet. Open any booklet or question and tap Done/Review—or pull your backup from Google Sheets or JSON.'
+              ? 'No items marked yet. Open any booklet or question to mark Done, Review, Question N/A, or Broken PDF Link—or pull your backup from Google Sheets or JSON.'
               : 'No marked items match your current filter.'}
           </p>
         ) : (
@@ -700,10 +761,18 @@ export function ProgressDashboardView({
                         style={
                           row.status === 'done'
                             ? { backgroundColor: 'var(--done-soft)', color: 'var(--done)' }
-                            : { backgroundColor: 'var(--review-soft)', color: 'var(--review)' }
+                            : row.status === 'review'
+                              ? { backgroundColor: 'var(--review-soft)', color: 'var(--review)' }
+                              : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)', border: '1px solid var(--border-strong)' }
                         }
                       >
-                        {row.status === 'done' ? 'Done' : 'Review'}
+                        {row.status === 'done'
+                          ? 'Done'
+                          : row.status === 'review'
+                            ? 'Review'
+                            : row.status === 'na'
+                              ? 'Question N/A'
+                              : 'Broken PDF'}
                       </span>
                     </td>
                     <td className="py-2.5 text-right whitespace-nowrap">
@@ -750,6 +819,43 @@ export function ProgressDashboardView({
                             <Check className="h-3 w-3" aria-hidden="true" />
                           )}
                         </button>
+                        {isQuestionProgressKey(row.key) && row.status !== 'na' && (
+                          <button
+                            type="button"
+                            title="Mark Question N/A (not attempted)"
+                            onClick={() => onSetStatus(row.key, 'na')}
+                            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded border"
+                            style={{
+                              backgroundColor: 'var(--bg-canvas)',
+                              borderColor: 'var(--border-hairline)',
+                              color: 'var(--text-muted)',
+                            }}
+                          >
+                            <Ban className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        )}
+                        {onToggleBrokenPdf && row.url && row.status !== 'broken' && (
+                          <button
+                            type="button"
+                            title="Mark entire PDF link as broken"
+                            onClick={() =>
+                              onToggleBrokenPdf(row.key, row.url, {
+                                title: row.label,
+                                subtitle: `Link not working · ${row.module}`,
+                                url: row.url,
+                                page: 1,
+                              })
+                            }
+                            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded border"
+                            style={{
+                              backgroundColor: 'var(--bg-canvas)',
+                              borderColor: 'var(--border-hairline)',
+                              color: 'var(--text-muted)',
+                            }}
+                          >
+                            <Link2Off className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           title="Remove mark"

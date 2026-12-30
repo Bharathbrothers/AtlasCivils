@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Ban,
   Bookmark,
   Check,
   ChevronLeft,
@@ -9,6 +10,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Link2Off,
   List,
   Loader2,
   Minus,
@@ -28,12 +30,16 @@ import {
   getGoogleDocsViewerUrl,
 } from '../utils/pdfProxy';
 
+import { isQuestionProgressKey } from '../utils/progressMeta';
+
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
 interface PdfReaderModalProps {
   target: PreviewTarget | null;
   status: ProgressStatus | '';
+  isPdfBroken?: boolean;
   onSetStatus: (key: string, next: ProgressStatus) => void;
+  onToggleBrokenPdf?: (key: string, url: string) => void;
   onClose: () => void;
   onOpenSync?: () => void;
 }
@@ -68,7 +74,15 @@ function getHostnameLabel(rawUrl: string): string {
   }
 }
 
-export function PdfReaderModal({ target, status, onSetStatus, onClose, onOpenSync }: PdfReaderModalProps) {
+export function PdfReaderModal({
+  target,
+  status,
+  isPdfBroken = false,
+  onSetStatus,
+  onToggleBrokenPdf,
+  onClose,
+  onOpenSync,
+}: PdfReaderModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const pdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
@@ -478,6 +492,38 @@ export function PdfReaderModal({ target, status, onSetStatus, onClose, onOpenSyn
               <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
               {status === 'review' ? 'In Review' : 'Review'}
             </button>
+            {isQuestionProgressKey(target.key) && (
+              <button
+                type="button"
+                title="Topper did not attempt this specific question"
+                onClick={() => onSetStatus(target.key, 'na')}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors"
+                style={
+                  status === 'na'
+                    ? { backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }
+                    : { backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }
+                }
+              >
+                <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                {status === 'na' ? 'Question N/A' : 'N/A'}
+              </button>
+            )}
+            {onToggleBrokenPdf && target.url && (
+              <button
+                type="button"
+                title="Mark entire PDF link as not working across all questions"
+                onClick={() => onToggleBrokenPdf(target.key, target.url)}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors"
+                style={
+                  isPdfBroken
+                    ? { backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }
+                    : { backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }
+                }
+              >
+                <Link2Off className="h-3.5 w-3.5" aria-hidden="true" />
+                {isPdfBroken ? 'PDF Broken' : 'Broken PDF'}
+              </button>
+            )}
             <a
               href={directUrl}
               target="_blank"
@@ -499,6 +545,28 @@ export function PdfReaderModal({ target, status, onSetStatus, onClose, onOpenSyn
             </button>
           </div>
         </div>
+
+        {isPdfBroken && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 text-xs"
+            style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Link2Off className="h-3.5 w-3.5" aria-hidden="true" />
+              This entire PDF link is marked as not working across all questions.
+            </span>
+            {onToggleBrokenPdf && (
+              <button
+                type="button"
+                onClick={() => onToggleBrokenPdf(target.key, target.url)}
+                className="cursor-pointer font-medium underline"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                Clear mark
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Viewer Toolbar */}
         <div

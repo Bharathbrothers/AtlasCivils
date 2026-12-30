@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Ban,
   Bookmark,
   Check,
   ChevronDown,
@@ -7,6 +8,7 @@ import {
   ChevronRight,
   Clock,
   Download,
+  Link2Off,
   Loader2,
   Menu,
   Moon,
@@ -29,6 +31,15 @@ import { PrelimsView } from './components/PrelimsView';
 import { ProgressDashboardView } from './components/ProgressDashboardView';
 import { SociologyView } from './components/SociologyView';
 import { SyncModal, type RestoredSyncBundle } from './components/SyncModal';
+import {
+  buildProgressPayload,
+  buildSyncDigest,
+  isValidAppsScriptUrl,
+  pushProgressToSheet,
+  readSyncConfig,
+  readSyncDirty,
+  saveSyncDirty,
+} from './utils/sheetSync';
 import type {
   AppView,
   ArchiveMeta,
@@ -56,8 +67,11 @@ import {
 import { downloadApiFile } from './utils/download';
 import {
   PROGRESS_META_KEY,
+  getBrokenPdfKey,
+  isQuestionProgressKey,
   loadProgressMeta,
   mergeProgressMeta,
+  prettifyUrlFilename,
   saveProgressMeta,
   type ProgressItemMeta,
   type ProgressMetaMap,
@@ -142,7 +156,7 @@ export default function App() {
   const [paper, setPaper] = useState('');
   const [topicId, setTopicId] = useState('');
   const [extra, setExtra] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'' | 'done' | 'review' | 'pending'>('');
+  const [statusFilter, setStatusFilter] = useState<'' | 'done' | 'review' | 'na' | 'broken' | 'pending'>('');
   const [page, setPage] = useState(1);
 
   const [results, setResults] = useState<SearchResponse | null>(null);
@@ -154,9 +168,24 @@ export default function App() {
   const [progressMeta, setProgressMeta] = useState<ProgressMetaMap>(() => loadProgressMeta());
   const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(() => readSyncConfig().autoSync);
+  const [lastSyncAt, setLastSyncAt] = useState<string>(() => readSyncConfig().lastSyncAt);
   const [menuOpen, setMenuOpen] = useState(false);
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number | null>(null);
+  const syncInitializedRef = useRef(false);
+  const lastPushedDigestRef = useRef('');
+  const skipNextAutoSyncRef = useRef(false);
+  const syncTimerRef = useRef<number | null>(null);
+  const syncInFlightRef = useRef(false);
+  const pendingAutoSyncRef = useRef(false);
+  const syncSnapshotRef = useRef<{
+    progress: ProgressMap;
+    progressMeta: ProgressMetaMap;
+    studyQueue: PracticeQuestion[];
+    mockHistory: MockSessionRecord[];
+    selectedTopicIds: string[];
+  } | null>(null);
 
   // Study Queue, Time Estimator & Mock Runner state
   const [studyQueue, setStudyQueue] = useState<PracticeQuestion[]>(() => loadStudyQueue());
@@ -279,25 +308,38 @@ export default function App() {
   const {
     doneCount,
     reviewCount,
+    naCount,
+    brokenCount,
     doneUrls,
     reviewUrls,
+    naUrls,
+    brokenUrls,
+    brokenPdfUrls,
     doneKeys,
     reviewKeys,
+    naKeys,
     topperQDone,
     topperQReview,
+    topperQNa,
     topperBookletDone,
     topperBookletReview,
   } = useMemo(() => {
     let d = 0;
     let r = 0;
+    let n = 0;
+    let b = 0;
     let tqD = 0;
     let tqR = 0;
+    let tqN = 0;
     let tbD = 0;
     let tbR = 0;
     const dUrls: string[] = [];
     const rUrls: string[] = [];
+    const nUrls: string[] = [];
+    const bUrlSet = new Set<string>();
     const dKeys: string[] = [];
     const rKeys: string[] = [];
+    const nKeys: string[] = [];
     for (const [k, v] of Object.entries(progress)) {
       if (v?.s === 'done') {
         d++;
@@ -321,17 +363,38 @@ export default function App() {
         } else if (k.startsWith('topper:')) {
           tbR++;
         }
+      } else if (v?.s === 'na') {
+        n++;
+        if (k.startsWith('copy:')) {
+          nUrls.push(k.slice(5));
+        } else if (k.startsWith('ans:')) {
+          nKeys.push(k);
+          tqN++;
+        }
+      } else if (v?.s === 'broken') {
+        b++;
+        if (k.startsWith('copy:')) bUrlSet.add(k.slice(5));
+        else if (k.startsWith('opt:')) bUrlSet.add(k.slice(4));
+        else if (k.startsWith('soc:')) bUrlSet.add(k.slice(4));
+        else if (k.startsWith('link:')) bUrlSet.add(k.slice(5));
       }
     }
     return {
       doneCount: d,
       reviewCount: r,
+      naCount: n,
+      brokenCount: b,
       doneUrls: dUrls,
       reviewUrls: rUrls,
+      naUrls: nUrls,
+      brokenUrls: Array.from(bUrlSet),
+      brokenPdfUrls: bUrlSet,
       doneKeys: dKeys,
       reviewKeys: rKeys,
+      naKeys: nKeys,
       topperQDone: tqD,
       topperQReview: tqR,
+      topperQNa: tqN,
       topperBookletDone: tbD,
       topperBookletReview: tbR,
     };
@@ -364,8 +427,11 @@ export default function App() {
         limit: PAGE_SIZE,
         doneUrls: statusFilter ? doneUrls : [],
         reviewUrls: statusFilter ? reviewUrls : [],
+        naUrls: statusFilter ? naUrls : [],
+        brokenUrls: statusFilter ? brokenUrls : [],
         doneKeys: statusFilter ? doneKeys : [],
         reviewKeys: statusFilter ? reviewKeys : [],
+        naKeys: statusFilter ? naKeys : [],
       }),
     })
       .then(async (res) => {
@@ -389,11 +455,13 @@ export default function App() {
       cancelled = true;
       ctrl.abort();
     };
-  }, [meta, view, toppersTab, query, paper, topicId, extra, statusFilter, page, doneUrls, reviewUrls, doneKeys, reviewKeys]);
+  }, [meta, view, toppersTab, query, paper, topicId, extra, statusFilter, page, doneUrls, reviewUrls, naUrls, brokenUrls, doneKeys, reviewKeys, naKeys]);
 
   const getStatus = (key: string): ProgressStatus | '' => {
     const entry = progress[key];
-    return entry && (entry.s === 'done' || entry.s === 'review') ? entry.s : '';
+    return entry && (entry.s === 'done' || entry.s === 'review' || entry.s === 'na' || entry.s === 'broken')
+      ? entry.s
+      : '';
   };
 
   const recordProgressMeta = useCallback((key: string, info?: ProgressItemMeta) => {
@@ -461,36 +529,126 @@ export default function App() {
     }
   }, []);
 
-  const handleExportProgressJson = useCallback(() => {
-    let gsData: Record<string, unknown> = {};
-    try {
-      const raw = localStorage.getItem(GS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) gsData = parsed as Record<string, unknown>;
+  const runAutoPush = useCallback(
+    async (opts?: { keepalive?: boolean; force?: boolean }) => {
+      const snap = syncSnapshotRef.current;
+      if (!snap) return;
+      const cfg = readSyncConfig();
+      if (!cfg.autoSync || !isValidAppsScriptUrl(cfg.url)) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        saveSyncDirty(true);
+        return;
       }
-    } catch {
-      // ignore
-    }
-    const payload: Record<string, unknown> = {
-      exportedAt: new Date().toISOString(),
-      [TOPPERS_KEY]: progress,
-      [PROGRESS_META_KEY]: progressMeta,
-      [GS_KEY]: gsData,
-      'civilsatlas-study-queue-v1': studyQueue,
-      'civilsatlas-mock-history-v1': mockHistory,
-      'civilsatlas-selected-topics-v1': selectedTopicIds,
-    };
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && (k.startsWith('pre-') || k.startsWith('soc-'))) {
-          payload[k] = localStorage.getItem(k);
+      if (syncInFlightRef.current) {
+        pendingAutoSyncRef.current = true;
+        return;
+      }
+      const digest = buildSyncDigest(snap);
+      if (!digest) return;
+      if (!opts?.force && !readSyncDirty() && digest === lastPushedDigestRef.current) return;
+
+      syncInFlightRef.current = true;
+      try {
+        const res = await pushProgressToSheet(cfg.url, cfg.token, buildProgressPayload(snap), opts);
+        if (res.ok && res.updatedAt) {
+          lastPushedDigestRef.current = digest;
+          saveSyncDirty(false);
+          setLastSyncAt(res.updatedAt);
+        } else {
+          saveSyncDirty(true);
+          if (!opts?.keepalive) {
+            showToast('Offline or sync failed — saved locally and will retry when connected.');
+          }
+        }
+      } finally {
+        syncInFlightRef.current = false;
+        if (pendingAutoSyncRef.current) {
+          pendingAutoSyncRef.current = false;
+          void runAutoPush();
         }
       }
-    } catch {
-      // ignore
+    },
+    [showToast],
+  );
+
+  useEffect(() => {
+    const snap = { progress, progressMeta, studyQueue, mockHistory, selectedTopicIds };
+    syncSnapshotRef.current = snap;
+
+    if (!syncInitializedRef.current) {
+      syncInitializedRef.current = true;
+      lastPushedDigestRef.current = buildSyncDigest(snap);
+      if (autoSyncEnabled && readSyncDirty() && (typeof navigator === 'undefined' || navigator.onLine)) {
+        const cfg = readSyncConfig();
+        if (isValidAppsScriptUrl(cfg.url)) {
+          syncTimerRef.current = window.setTimeout(() => {
+            syncTimerRef.current = null;
+            void runAutoPush({ force: true });
+          }, 2000);
+        }
+      }
+      return;
     }
+    if (skipNextAutoSyncRef.current) {
+      skipNextAutoSyncRef.current = false;
+      lastPushedDigestRef.current = buildSyncDigest(snap);
+      saveSyncDirty(false);
+      return;
+    }
+    const nextDigest = buildSyncDigest(snap);
+    if (nextDigest && nextDigest !== lastPushedDigestRef.current) {
+      saveSyncDirty(true);
+    }
+    if (!autoSyncEnabled) return;
+    const cfg = readSyncConfig();
+    if (!isValidAppsScriptUrl(cfg.url)) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
+      void runAutoPush();
+    }, 2500);
+
+    return () => {
+      if (syncTimerRef.current) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+    };
+  }, [progress, progressMeta, studyQueue, mockHistory, selectedTopicIds, autoSyncEnabled, runAutoPush]);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && autoSyncEnabled && (syncTimerRef.current || readSyncDirty())) {
+        if (syncTimerRef.current) {
+          window.clearTimeout(syncTimerRef.current);
+          syncTimerRef.current = null;
+        }
+        void runAutoPush({ keepalive: true });
+      }
+    };
+    const onOnline = () => {
+      if (autoSyncEnabled && readSyncDirty()) {
+        void runAutoPush({ force: true });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [autoSyncEnabled, runAutoPush]);
+
+  const handleExportProgressJson = useCallback(() => {
+    const payload = buildProgressPayload({
+      progress,
+      progressMeta,
+      studyQueue,
+      mockHistory,
+      selectedTopicIds,
+    });
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -652,8 +810,52 @@ export default function App() {
     setPage(1);
   };
 
-  const renderStatusButtons = (key: string, info?: ProgressItemMeta) => {
+  const handleToggleBrokenPdf = useCallback(
+    (itemKey: string, url: string, bookletMeta?: ProgressItemMeta) => {
+      const u = String(url || '').trim();
+      if (!u) return;
+      const targetKey = getBrokenPdfKey(itemKey, u);
+      const candidates = [`copy:${u}`, `opt:${u}`, `soc:${u}`, `link:${u}`];
+      const wasBroken = candidates.some((ck) => progress[ck]?.s === 'broken');
+
+      setProgress((prev) => {
+        const copy = { ...prev };
+        const alreadyBroken = candidates.some((ck) => copy[ck]?.s === 'broken');
+        if (alreadyBroken) {
+          for (const ck of candidates) {
+            if (copy[ck]?.s === 'broken') delete copy[ck];
+          }
+        } else {
+          copy[targetKey] = { s: 'broken', d: new Date().toISOString().slice(0, 10) };
+        }
+        writeProgress(copy);
+        return copy;
+      });
+
+      if (!wasBroken) {
+        recordProgressMeta(targetKey, {
+          title: bookletMeta?.title || prettifyUrlFilename(u),
+          subtitle: bookletMeta?.subtitle || 'PDF link not working',
+          url: u,
+          page: 1,
+        });
+        showToast('Marked entire PDF link as broken.');
+      } else {
+        showToast('Removed broken link mark for this PDF.');
+      }
+    },
+    [progress, recordProgressMeta, showToast],
+  );
+
+  const renderStatusButtons = (
+    key: string,
+    info?: ProgressItemMeta,
+    pdfUrl?: string,
+    brokenMeta?: ProgressItemMeta,
+  ) => {
     const st = getStatus(key);
+    const isQ = isQuestionProgressKey(key);
+    const isBroken = Boolean(pdfUrl && brokenPdfUrls.has(pdfUrl));
     return (
       <>
         <button
@@ -682,6 +884,38 @@ export default function App() {
           <Bookmark className="h-3 w-3" aria-hidden="true" />
           {st === 'review' ? 'In Review' : 'Review'}
         </button>
+        {isQ && (
+          <button
+            type="button"
+            title="Topper did not attempt this specific question"
+            onClick={() => handleSetStatus(key, 'na', info)}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors"
+            style={
+              st === 'na'
+                ? { backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }
+                : { backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }
+            }
+          >
+            <Ban className="h-3 w-3" aria-hidden="true" />
+            {st === 'na' ? 'Question N/A' : 'N/A'}
+          </button>
+        )}
+        {pdfUrl && (
+          <button
+            type="button"
+            title="Mark entire PDF link as not working across all questions"
+            onClick={() => handleToggleBrokenPdf(key, pdfUrl, brokenMeta)}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors"
+            style={
+              isBroken
+                ? { backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-strong)', color: 'var(--text-primary)' }
+                : { backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }
+            }
+          >
+            <Link2Off className="h-3 w-3" aria-hidden="true" />
+            {isBroken ? 'PDF Broken' : 'Broken PDF'}
+          </button>
+        )}
       </>
     );
   };
@@ -941,7 +1175,7 @@ export default function App() {
                 className="cursor-pointer font-medium hover:underline"
                 style={{ color: view === 'progress' ? 'var(--accent)' : 'var(--text-secondary)' }}
               >
-                Progress{doneCount + reviewCount > 0 ? ` (${doneCount + reviewCount})` : ''}
+                Progress{doneCount + reviewCount + naCount + brokenCount > 0 ? ` (${doneCount + reviewCount + naCount + brokenCount})` : ''}
               </button>
               <button
                 type="button"
@@ -1019,11 +1253,14 @@ export default function App() {
             activeModes={activeModes}
             activePace={activePace}
             onSetStatus={handleSetStatus}
+            onToggleBrokenPdf={handleToggleBrokenPdf}
             onOpenSync={() => setSyncOpen(true)}
             onOpenPdf={setPreviewTarget}
             onNavigate={handleNavigate}
             onExportJson={handleExportProgressJson}
             onImportJsonFile={(file) => void handleImportProgressJsonFile(file)}
+            lastSyncAt={lastSyncAt}
+            autoSyncEnabled={autoSyncEnabled}
           />
         )}
 
@@ -1132,6 +1369,24 @@ export default function App() {
                   </span>{' '}
                   <span style={{ color: 'var(--text-muted)' }}>in review</span>
                 </div>
+                {topperQNa > 0 && (
+                  <div>
+                    <span className="text-base font-medium" style={{ color: 'var(--text-secondary)' }}>
+                      {topperQNa.toLocaleString()}
+                    </span>{' '}
+                    <span style={{ color: 'var(--text-muted)' }}>Q N/A</span>
+                  </div>
+                )}
+                {brokenCount > 0 && (
+                  <div>
+                    <span className="text-base font-medium" style={{ color: 'var(--text-secondary)' }}>
+                      {brokenCount.toLocaleString()}
+                    </span>{' '}
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      {brokenCount === 1 ? 'broken PDF' : 'broken PDFs'}
+                    </span>
+                  </div>
+                )}
               </div>
             </section>
 
@@ -1305,7 +1560,7 @@ export default function App() {
                       aria-label="Progress status"
                       value={statusFilter}
                       onChange={(e) => {
-                        setStatusFilter(e.target.value as '' | 'done' | 'review' | 'pending');
+                        setStatusFilter(e.target.value as '' | 'done' | 'review' | 'na' | 'broken' | 'pending');
                         setPage(1);
                       }}
                       className="rounded-md border px-3 py-2 text-sm"
@@ -1318,6 +1573,8 @@ export default function App() {
                       <option value="">All Statuses</option>
                       <option value="done">Completed</option>
                       <option value="review">For Review</option>
+                      <option value="na">Question N/A</option>
+                      <option value="broken">Broken PDF Link</option>
                       <option value="pending">Not Started</option>
                     </select>
                     <button
@@ -1445,9 +1702,20 @@ export default function App() {
                                             Unavailable on VisionIAS (HTTP 403) — archive search fallback available
                                           </p>
                                         )}
+                                        {brokenPdfUrls.has(it.url) && (
+                                          <p className="mt-1 inline-flex items-center gap-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                                            <Link2Off className="h-3 w-3" aria-hidden="true" />
+                                            Marked as broken PDF link
+                                          </p>
+                                        )}
                                       </div>
                                       <div className="flex flex-wrap items-center gap-1.5">
-                                        {renderStatusButtons(key, itemMeta)}
+                                        {renderStatusButtons(key, itemMeta, it.url, {
+                                          title: `${it.topper} — ${it.paper || 'GS'} Booklet`,
+                                          subtitle: `Link not working · ${it.source || 'Archive'}${it.year ? ` · ${it.year}` : ''}`,
+                                          url: it.url,
+                                          page: 1,
+                                        })}
                                         <button
                                           type="button"
                                           onClick={() =>
@@ -1497,7 +1765,9 @@ export default function App() {
                                   ? 'var(--done-border)'
                                   : st === 'review'
                                     ? 'var(--review-border)'
-                                    : 'var(--border-hairline)',
+                                    : st === 'na' || brokenPdfUrls.has(r.url)
+                                      ? 'var(--border-strong)'
+                                      : 'var(--border-hairline)',
                             }}
                           >
                             <div className="min-w-0 flex-1 basis-72">
@@ -1510,6 +1780,12 @@ export default function App() {
                               {r.isLegacyVision && (
                                 <p className="mt-1 text-xs" style={{ color: 'var(--review)' }}>
                                   Unavailable on VisionIAS (HTTP 403) — archive search fallback available
+                                </p>
+                              )}
+                              {brokenPdfUrls.has(r.url) && (
+                                <p className="mt-1 inline-flex items-center gap-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                                  <Link2Off className="h-3 w-3" aria-hidden="true" />
+                                  Marked as broken PDF link
                                 </p>
                               )}
                             </div>
@@ -1546,7 +1822,12 @@ export default function App() {
                                   </button>
                                 );
                               })()}
-                              {renderStatusButtons(key, itemMeta)}
+                              {renderStatusButtons(key, itemMeta, r.url, {
+                                title: `${r.topper} — ${r.paper || 'GS'} Booklet`,
+                                subtitle: `Link not working · ${r.source || 'Archive'}${r.year ? ` · ${r.year}` : ''}`,
+                                url: r.url,
+                                page: 1,
+                              })}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1606,9 +1887,20 @@ export default function App() {
                                         Unavailable on VisionIAS (HTTP 403) — archive search fallback available
                                       </p>
                                     )}
+                                    {brokenPdfUrls.has(c.url) && (
+                                      <p className="mt-1 inline-flex items-center gap-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                                        <Link2Off className="h-3 w-3" aria-hidden="true" />
+                                        Marked as broken PDF link
+                                      </p>
+                                    )}
                                   </div>
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    {renderStatusButtons(key, itemMeta)}
+                                    {renderStatusButtons(key, itemMeta, c.url, {
+                                      title: `${t.name} — ${c.paper || 'GS'} Booklet`,
+                                      subtitle: `Link not working · ${c.source || 'Archive'}${t.year ? ` · ${t.year}` : ''}`,
+                                      url: c.url,
+                                      page: 1,
+                                    })}
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -1783,6 +2075,7 @@ export default function App() {
       <PdfReaderModal
         target={previewTarget}
         status={previewTarget ? getStatus(previewTarget.key) : ''}
+        isPdfBroken={Boolean(previewTarget?.url && brokenPdfUrls.has(previewTarget.url))}
         onSetStatus={(k, next) =>
           handleSetStatus(
             k,
@@ -1793,6 +2086,20 @@ export default function App() {
                   subtitle: previewTarget.subtitle,
                   url: previewTarget.url,
                   page: previewTarget.page,
+                }
+              : undefined,
+          )
+        }
+        onToggleBrokenPdf={(k, url) =>
+          handleToggleBrokenPdf(
+            k,
+            url,
+            previewTarget
+              ? {
+                  title: previewTarget.title,
+                  subtitle: `Link not working · ${previewTarget.subtitle}`,
+                  url,
+                  page: 1,
                 }
               : undefined,
           )
@@ -1808,6 +2115,23 @@ export default function App() {
         studyQueue={studyQueue}
         mockHistory={mockHistory}
         selectedTopicIds={selectedTopicIds}
+        autoSyncEnabled={autoSyncEnabled}
+        lastSyncAt={lastSyncAt}
+        onAutoSyncChange={(enabled) => {
+          setAutoSyncEnabled(enabled);
+          if (enabled && syncSnapshotRef.current) {
+            lastPushedDigestRef.current = buildSyncDigest(syncSnapshotRef.current);
+          }
+        }}
+        onSynced={(updatedAt, direction) => {
+          setLastSyncAt(updatedAt);
+          saveSyncDirty(false);
+          if (direction === 'pull') {
+            skipNextAutoSyncRef.current = true;
+          } else if (syncSnapshotRef.current) {
+            lastPushedDigestRef.current = buildSyncDigest(syncSnapshotRef.current);
+          }
+        }}
         onImport={handleImportProgress}
         onRestoreBundle={handleRestoreSyncBundle}
         onOpenDashboard={() => handleNavigate('progress')}
