@@ -10,13 +10,13 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: "pages"
-  cancel-in-progress: false
-
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: "pages-build-${{ github.ref }}"
+      cancel-in-progress: true
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -30,18 +30,22 @@ jobs:
         uses: oven-sh/setup-bun@v2
 
       - name: Install dependencies
+        timeout-minutes: 3
         run: bun install --frozen-lockfile
 
       - name: Build static GitHub Pages bundle
+        timeout-minutes: 3
         env:
           VITE_STATIC_MODE: "true"
           VITE_PDF_PROXY_URL: ${{ secrets.PDF_PROXY_URL }}
-        run: npm run build:gh
+        run: bun run build:gh
 
       - name: Bundle datasets, shims, Code.gs, and PDF proxy worker
-        run: npx tsx scripts/prepare-gh-pages.ts
+        timeout-minutes: 3
+        run: ./node_modules/.bin/tsx scripts/prepare-gh-pages.ts
 
       - name: Upload Pages artifact
+        timeout-minutes: 2
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist-gh
@@ -49,6 +53,10 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: "pages-deploy"
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

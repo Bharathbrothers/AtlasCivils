@@ -65,18 +65,42 @@ function readAllowedPdfHosts(): string[] {
   return [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
 }
 
-async function fetchTextWithFallback(relPath: string): Promise<string> {
+async function fetchTextWithFallback(relPath: string, timeoutMs = 30000): Promise<string> {
   let lastErr: unknown;
   for (const base of UPSTREAM_BASES) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      const res = await fetch(`${base}${relPath}`);
+      console.log(`Fetching ${base}${relPath} ...`);
+      const res = await fetch(`${base}${relPath}`, { signal: ctrl.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status} for ${base}${relPath}`);
       return await res.text();
     } catch (err) {
       lastErr = err;
+      console.warn(
+        `Fallback after error for ${base}${relPath}:`,
+        err instanceof Error ? err.message : String(err),
+      );
+    } finally {
+      clearTimeout(timer);
     }
   }
   throw lastErr;
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function rebrandStaticText(text: string): string {
@@ -110,10 +134,11 @@ async function main() {
     buildCloudflarePdfProxyWorker(readAllowedPdfHosts()),
   );
 
-  // 3. Init VisionIAS resolver (refresh live catalog best-effort)
+  // 3. Init VisionIAS resolver (refresh live catalog best-effort with strict 8s cap)
   initVisionResolver();
   try {
-    const added = await refreshVisionTacLive();
+    console.log('Refreshing live VisionIAS catalog (8s timeout)...');
+    const added = await withTimeout(refreshVisionTacLive(), 8000, 'VisionIAS catalog refresh');
     console.log(`VisionIAS resolver ready (${added} live catalog entries refreshed).`);
   } catch (err) {
     console.warn('VisionIAS live refresh skipped:', err instanceof Error ? err.message : String(err));
@@ -150,7 +175,11 @@ async function main() {
   console.log('dist-gh prepared successfully.');
 }
 
-main().catch((err) => {
-  console.error('Failed to prepare dist-gh:', err);
-  process.exit(1);
-});
+main()
+  .then(() => {
+    process.exit(0);
+  })
+  .catch((err) => {
+    console.error('Failed to prepare dist-gh:', err);
+    process.exit(1);
+  });
